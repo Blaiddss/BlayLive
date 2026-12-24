@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050505">
+<meta name="robots" content="noindex">
+<link rel="icon" href="{{MARCA}}"><title>BlayLive · Ao vivo</title>
+<style>
+:root{--bg:#050505;--ink:#f4f4f5;--dim:#9a9aa2;--line:rgba(255,255,255,.1);--glass:rgba(18,18,19,.86);--live:#ff4438}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font-family:Archivo,"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:10px}
+#stage{position:fixed;inset:0;background:#000;user-select:none;-webkit-user-select:none}
+#stage.idle{cursor:none}
+video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+video.fill{object-fit:cover}
+.bar{position:absolute;left:0;right:0;transition:opacity .25s,transform .25s;padding:16px max(18px,env(safe-area-inset-right)) 16px max(18px,env(safe-area-inset-left))}
+.top{top:0;display:flex;align-items:center;gap:10px;background:linear-gradient(#000b,#0000);padding-bottom:44px;pointer-events:none}
+.bottom{bottom:0;background:linear-gradient(#0000,#000d);padding-top:56px;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+.idle .bar{opacity:0;pointer-events:none}
+.idle .top{transform:translateY(-10px)}.idle .bottom{transform:translateY(10px)}
+.brand{font-weight:800;font-stretch:125%;letter-spacing:-.02em;font-size:17px;margin-right:6px}
+.brand span{font-weight:400;font-stretch:100%}
+.pill{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px;border-radius:15px;background:var(--glass);border:1px solid var(--line);font-size:13px;font-weight:600;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:#77777e}
+.live .dot{background:var(--live)}
+.row{display:flex;align-items:center;gap:4px}
+.grow{flex:1}
+.ic{width:44px;height:44px;border-radius:50%;display:grid;place-content:center;transition:background .18s,transform .12s;flex:none}
+.ic:active{transform:scale(.9)}
+@media(hover:hover){.ic:hover{background:rgba(255,255,255,.13)}}
+.ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.ic svg .f{fill:currentColor;stroke:none}
+input[type=range]{appearance:none;-webkit-appearance:none;background:none;height:22px;margin:0;cursor:pointer;--p:100%}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--p),rgba(255,255,255,.24) var(--p))}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--p),rgba(255,255,255,.24) var(--p))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff;margin-top:-5px}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
+#seek{width:100%;display:block}
+#vol{width:88px;margin-right:8px}
+#golive{height:32px;padding:0 14px 0 12px;border-radius:16px;display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;transition:background .18s}
+#golive:not(.live){background:rgba(255,255,255,.14)}
+#behind{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;margin-left:4px}
+#menu{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:84px;width:min(300px,calc(100vw - 32px));max-height:calc(100vh - 110px);overflow:auto;background:rgba(14,14,15,.97);border:1px solid var(--line);border-radius:20px;padding:8px;opacity:0;transform:translateY(10px) scale(.98);transform-origin:100% 100%;transition:opacity .16s,transform .16s;visibility:hidden}
+#menu.on{opacity:1;transform:none;visibility:visible}
+#menu h4{margin:12px 10px 8px;font-size:12px;font-weight:600;color:var(--dim)}
+.seg{display:flex;gap:4px;padding:0 4px 4px}
+.seg button{flex:1;min-height:38px;border-radius:19px;font-size:13px;font-weight:600;color:var(--dim);transition:background .18s,color .18s}
+.seg button[aria-pressed=true]{background:#fff;color:#0a0a0a}
+.item{display:flex;width:100%;justify-content:space-between;gap:12px;padding:11px 10px;font-size:14px;border-radius:12px;text-align:left}
+.item b{font-weight:500;color:var(--dim);text-align:right}
+@media(hover:hover){button.item:hover{background:rgba(255,255,255,.07)}}
+#center{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:14px;padding:24px;pointer-events:none;transition:opacity .25s}
+#center.off{opacity:0;visibility:hidden}
+#center h1{margin:0;font-size:clamp(24px,5vw,40px);font-weight:800;font-stretch:125%;letter-spacing:-.02em}
+#center p{margin:0;color:var(--dim);line-height:1.5;max-width:42ch}
+.load{display:flex;gap:6px}.load i{width:9px;height:9px;border-radius:2px;background:#fff;opacity:.2;animation:l 1s infinite}
+.load i:nth-child(2){animation-delay:.12s}.load i:nth-child(3){animation-delay:.24s}.load i:nth-child(4){animation-delay:.36s}
+@keyframes l{30%{opacity:1}60%{opacity:.2}}
+#unmute{position:absolute;left:50%;top:max(68px,14vh);transform:translateX(-50%);height:48px;padding:0 24px;border-radius:24px;background:#fff;color:#0a0a0a;font-weight:700;font-size:15px;display:none;white-space:nowrap}
+#unmute.on{display:block}
+#stats{position:absolute;left:18px;top:62px;margin:0;padding:12px 14px;border-radius:14px;background:var(--glass);font:12px/1.6 Consolas,ui-monospace,monospace;display:none;pointer-events:none;white-space:pre}
+#stats.on{display:block}
+@media(max-width:560px){#vol{display:none}.ic{width:42px}#behind{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+video{transition:opacity .3s}.covered video{opacity:.18}[hidden]{display:none!important}
+.brand img{height:1.15em;width:1.15em;margin-right:.45em;vertical-align:-.2em}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="v" playsinline webkit-playsinline disableremoteplayback></video>
+  <div id="center"><div class="load" id="load"><i></i><i></i><i></i><i></i></div><h1 id="ct">Conectando</h1><p id="cp"></p></div>
+  <button id="unmute">Ativar o som</button>
+  <pre id="stats"></pre>
+  <div class="bar top">
+    <div class="brand"><img src="{{MARCA}}" alt="">Blay<span>Live</span></div>
+    <div class="pill" id="badge"><i class="dot"></i><span id="state">Conectando</span></div>
+    <div class="pill" id="people" hidden></div>
+  </div>
+  <div class="bar bottom" id="controls">
+    <input type="range" id="seek" min="0" max="1000" value="1000" aria-label="Posição">
+    <div class="row">
+      <button class="ic" id="play" aria-label="Pausar (K)"></button>
+      <button class="ic" id="mute" aria-label="Som (M)"></button>
+      <input type="range" id="vol" min="0" max="100" value="100" aria-label="Volume">
+      <button id="golive" class="live"><i class="dot"></i>AO VIVO</button>
+      <span id="behind"></span>
+      <div class="grow"></div>
+      <button class="ic" id="gear" aria-label="Configurações" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+      <button class="ic" id="pip" aria-label="Miniplayer (I)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><rect class="f" x="12" y="11.5" width="6.5" height="5" rx="1.2"/></svg></button>
+      <button class="ic" id="fs" aria-label="Tela cheia (F)"><svg viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/></svg></button>
+    </div>
+  </div>
+  <div id="menu">
+    <div class="item"><span>Qualidade</span><b id="q">–</b></div>
+    <h4>Atraso</h4>
+    <div class="seg" data-key="delay"><button data-v="0.4">Mínimo</button><button data-v="1">Normal</button><button data-v="3">Estável</button></div>
+    <h4>Velocidade (ao voltar no tempo)</h4>
+    <div class="seg" data-key="speed"><button data-v="0.5">0,5×</button><button data-v="1">1×</button><button data-v="1.5">1,5×</button><button data-v="2">2×</button></div>
+    <h4>Imagem</h4>
+    <div class="seg" data-key="fit"><button data-v="0">Inteira</button><button data-v="1">Preencher</button></div>
+    <button class="item" id="statsbtn"><span>Estatísticas</span><b id="statsv">Desligadas</b></button>
+  </div>
+</div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), v=$('v'), stage=$('stage');
+const ICON={
+  play:'<svg viewBox="0 0 24 24"><path class="f" d="M7 4.6v14.8c0 .8.9 1.3 1.6.9l11.6-7.4c.6-.4.6-1.4 0-1.8L8.6 3.7C7.9 3.3 7 3.8 7 4.6z"/></svg>',
+  pause:'<svg viewBox="0 0 24 24"><rect class="f" x="6" y="4" width="4.4" height="16" rx="1.4"/><rect class="f" x="13.6" y="4" width="4.4" height="16" rx="1.4"/></svg>',
+  on:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.2 6.3a8 8 0 0 1 0 11.4"/></svg>',
+  off:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>'
+};
+const store={get(k,d){try{return localStorage.getItem('bl_'+k)??d}catch{return d}},set(k,x){try{localStorage.setItem('bl_'+k,x)}catch{}}};
+const opt={delay:+store.get('delay','1'),speed:1,fit:+store.get('fit','0')};
+const MS=window.MediaSource||window.ManagedMediaSource;
+const KEEP=120; // segundos que dá para voltar
+
+let ws,ms,sb={},q={v:[],a:[]},cfg=null,follow=true,ended=false,started=false,tries=0,firstFail=0,bytes=0,rate=0,userPaused=false,lost=0;
+
+function say(title,text='',loading=false){stage.classList.toggle('covered',!!title);$('center').classList.toggle('off',!title);$('ct').textContent=title||'';$('cp').textContent=text;$('load').style.display=loading?'flex':'none'}
+function badge(t,live){$('state').textContent=t;$('badge').classList.toggle('live',!!live)}
+
+function connect(){
+  if(ended)return;
+  audioInit=null;
+  const base=location.pathname.replace(/\/+$/,'');
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+base+'/ws');
+  ws.binaryType='arraybuffer';
+  ws.onmessage=e=>{
+    if(typeof e.data==='string'){const m=JSON.parse(e.data);
+      if(m.t==='cfg'){tries=0;firstFail=0;config(m)}
+      else if(m.t==='n'){const p=$('people');p.hidden=false;p.textContent=m.n===1?'1 assistindo':m.n+' assistindo'}
+      else if(m.t==='end'){ended=true;finish()}
+      return}
+    bytes+=e.data.byteLength;
+    const d=new Uint8Array(e.data),k=d[0],body=d.subarray(1);
+    if(k===2)audioInit=body; // pode chegar antes da configuração do vídeo
+    if(k===1||k===3)q.v.push(body);else q.a.push(body);
+    pump('v');pump('a');
+  };
+  ws.onclose=()=>{
+    if(ended)return;
+    firstFail=firstFail||Date.now();
+    if(Date.now()-firstFail>45000){ended=true;say('Transmissão fora do ar','Quem transmite pode ter perdido a internet ou encerrado. Peça um link novo.');badge('Fora do ar');return}
+    if(v.readyState<3)say('Reconectando','',true);badge('Reconectando');
+    setTimeout(connect,Math.min(4000,500*2**tries++));
+  };
+}
+let url=null,audioInit=null;
+
+function config(m){
+  const first=!ms||ms.dead||ws!==ms.ws;
+  cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps';
+  if(!first){ // mudou a qualidade no meio: mesmo player, novo cabeçalho
+    q.v=[];sb.next=mime(m);return}
+  q={v:[],a:audioInit?[audioInit]:[]};sb={};started=false;
+  ms=new MS();ms.ws=ws;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(ms);v.src=url;
+  const mine=ms;
+  ms.addEventListener('sourceopen',()=>{
+    if(mine!==ms||sb.v)return;
+    try{sb.v=ms.addSourceBuffer(mime(cfg));sb.a=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"')}
+    catch(e){ended=true;say('Vídeo não suportado','Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.');return}
+    for(const k of['v','a']){sb[k].addEventListener('updateend',()=>{start();pump(k)});sb[k].addEventListener('error',()=>{mine.dead=true;try{ws.close()}catch{}})}
+    pump('v');pump('a');
+  });
+  say('Carregando','',true);badge('Conectando');
+}
+const mime=m=>'video/mp4; codecs="'+m.codec+'"';
+
+function pump(k){
+  const b=sb[k];
+  if(!b||b.updating||!q[k].length||ms.readyState!=='open')return;
+  try{
+    if(k==='v'&&sb.next){if(b.changeType)b.changeType(sb.next);sb.next=null}
+    const list=q[k];let n=0;for(const x of list)n+=x.length;
+    const all=new Uint8Array(n);let o=0;for(const x of list){all.set(x,o);o+=x.length}
+    b.appendBuffer(all);q[k]=[];
+  }catch(e){
+    if(e.name==='QuotaExceededError'){const s=b.buffered.length?b.buffered.start(0):0,to=Math.max(s,v.currentTime-8);
+      if(to>s+1)b.remove(s,to);else q[k]=[]}
+    else{ms.dead=true;try{ws.close()}catch{}}
+  }
+}
+function edge(){const e=b=>b&&b.buffered.length?b.buffered.end(b.buffered.length-1):0;try{const a=e(sb.v),c=e(sb.a);return c?Math.min(a,c):a}catch{return 0}}
+function floor_(){try{return sb.v.buffered.length?sb.v.buffered.start(0):0}catch{return 0}}
+
+function start(){
+  if(started||!sb.v||!sb.v.buffered.length||!sb.a.buffered.length)return;
+  if(edge()<=sb.v.buffered.start(0))return;
+  started=true;v.currentTime=Math.max(sb.v.buffered.start(0),sb.a.buffered.start(0),edge()-opt.delay);
+  follow=true;say('');badge('Ao vivo',true);tryPlay();
+}
+function tryPlay(){
+  if(userPaused)return;
+  const p=v.play();if(!p)return;
+  p.catch(e=>{if(e.name!=='NotAllowedError')return;
+    v.muted=true;$('unmute').classList.add('on');v.play().catch(()=>{})});
+}
+function finish(){say('A transmissão acabou','Obrigado por assistir.');badge('Encerrada');$('people').hidden=true;$('golive').hidden=true;v.pause()}
+// Depois do fim ainda dá para rever os últimos minutos: o aviso sai da frente.
+v.addEventListener('playing',()=>{if(ended)say('')});
+
+// Mantém perto do ao vivo, com ajustes de velocidade que não dá para perceber.
+setInterval(()=>{
+  if(!started||ended)return;
+  const e=edge(),t=v.currentTime,lag=e-t,b=v.buffered;
+  if(!v.paused&&v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.15){v.currentTime=b.start(i)+.02;lost++;break}
+  if(follow&&!v.paused){
+    if(lag>opt.delay+2.5)v.currentTime=e-opt.delay;
+    v.playbackRate=lag>opt.delay+.3?1.08:lag<opt.delay*.4?.95:1;
+  }else if(!follow)v.playbackRate=opt.speed;
+  if(!follow&&lag<opt.delay+.5&&!v.paused)follow=true;
+  const s=floor_();
+  if(t<s&&b.length){v.currentTime=s+.2}
+  for(const k of['v','a']){const x=sb[k];if(x&&!x.updating&&x.buffered.length&&e-x.buffered.start(0)>KEEP+15&&t-x.buffered.start(0)>12)try{x.remove(x.buffered.start(0),Math.min(e-KEEP,t-8))}catch{}}
+  ui();
+},250);
+
+let frames=0,shown=0;
+setInterval(()=>{rate=bytes*8/1e6;bytes=0;
+  const qy=v.getVideoPlaybackQuality?.();if(qy){shown=qy.totalVideoFrames-frames;frames=qy.totalVideoFrames}
+  if($('stats').classList.contains('on'))$('stats').textContent=
+`Imagem      ${v.videoWidth}×${v.videoHeight}
+Quadros     ${shown}/s (${qy?.droppedVideoFrames??0} perdidos)
+Rede        ${rate.toFixed(1)} Mbps
+Atraso      ${(edge()-v.currentTime).toFixed(2)} s no player
+Codec       ${cfg?.codec??'–'}
+Saltos      ${lost}`;
+},1000);
+
+function ui(){
+  const e=edge(),s=Math.max(floor_(),e-KEEP),lag=Math.max(0,e-v.currentTime),behind=!follow||v.paused;
+  if(!seeking){const p=follow&&!v.paused?1:Math.max(0,Math.min(1,(v.currentTime-s)/Math.max(.1,e-s)));$('seek').value=p*1000;$('seek').style.setProperty('--p',p*100+'%')}
+  $('golive').classList.toggle('live',!behind);
+  $('behind').textContent=behind&&lag>1?'-'+Math.floor(lag/60)+':'+String(Math.floor(lag%60)).padStart(2,'0'):'';
+}
+function icons(){
+  $('play').innerHTML=v.paused?ICON.play:ICON.pause;$('play').ariaLabel=v.paused?'Assistir (K)':'Pausar (K)';
+  $('mute').innerHTML=v.muted||!v.volume?ICON.off:ICON.on;
+  const p=v.muted?0:v.volume*100;$('vol').value=p;$('vol').style.setProperty('--p',p+'%');
+}
+function toggle(){if(!started)return;if(v.paused){userPaused=false;tryPlay()}else{userPaused=true;follow=false;v.pause()}wake()}
+function live(){if(!started)return;follow=true;opt.speed=1;marks();v.currentTime=Math.max(floor_(),edge()-opt.delay);userPaused=false;tryPlay();ui()}
+function sound(on){v.muted=!on;if(on){$('unmute').classList.remove('on');if(!v.volume)v.volume=.5}}
+function volume(x){v.volume=Math.max(0,Math.min(1,x));sound(v.volume>0);store.set('vol',v.volume)}
+function jump(d){if(!started)return;const t=v.currentTime+d;if(t>=edge()-opt.delay)return live();follow=false;v.currentTime=Math.max(floor_()+.1,t);ui()}
+function full(){
+  if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);
+  else if(stage.requestFullscreen)stage.requestFullscreen().then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{});
+  else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();
+  else v.webkitEnterFullscreen?.();
+}
+function mini(){
+  if(document.pictureInPictureElement)document.exitPictureInPicture();
+  else if(v.requestPictureInPicture)v.requestPictureInPicture().catch(()=>{});
+  else v.webkitSetPresentationMode?.(v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture');
+}
+if(!document.pictureInPictureEnabled&&!v.webkitSupportsPresentationMode?.('picture-in-picture'))$('pip').hidden=true;
+
+let hide,seeking=false;
+function menu(on){$('menu').classList.toggle('on',on);$('gear').ariaExpanded=String(on);wake()}
+const menuOn=()=>$('menu').classList.contains('on');
+function wake(){stage.classList.remove('idle');clearTimeout(hide);hide=setTimeout(()=>{if(!v.paused&&!menuOn()&&!seeking)stage.classList.add('idle')},2800)}
+
+function marks(){document.querySelectorAll('.seg').forEach(g=>g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.v===opt[g.dataset.key])));v.classList.toggle('fill',!!opt.fit)}
+document.querySelectorAll('.seg').forEach(g=>g.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=g.dataset.key;opt[k]=+b.dataset.v;if(k!=='speed')store.set(k,opt[k]);if(k==='delay')live();if(k==='speed'&&opt.speed<1)follow=false;marks()});
+$('play').onclick=toggle;$('golive').onclick=live;$('fs').onclick=full;$('pip').onclick=mini;
+$('mute').onclick=()=>sound(v.muted||!v.volume);$('unmute').onclick=()=>sound(true);
+$('vol').oninput=e=>volume(e.target.value/100);
+$('gear').onclick=()=>menu(!menuOn());
+$('statsbtn').onclick=()=>{$('statsv').textContent=$('stats').classList.toggle('on')?'Ligadas':'Desligadas'};
+$('seek').oninput=e=>{seeking=true;e.target.style.setProperty('--p',e.target.value/10+'%')};
+$('seek').onchange=e=>{seeking=false;const x=e.target.value/1000,h=edge(),s=Math.max(floor_(),h-KEEP);if(x>.985)return live();follow=false;v.currentTime=s+.1+(h-s)*x;ui()};
+let lastTap=0;
+v.onclick=e=>{if(menuOn())return menu(false);
+  if(matchMedia('(hover:none)').matches){stage.classList.contains('idle')?wake():stage.classList.add('idle')}
+  else{const n=Date.now();if(n-lastTap<280){lastTap=0;clearTimeout(v.t);full()}else{lastTap=n;v.t=setTimeout(toggle,285)}}};
+stage.onmousemove=wake;$('controls').ontouchstart=wake;
+document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase(),onRange=e.target.type==='range';
+  const f={k:toggle,' ':e.target.tagName==='BUTTON'?null:toggle,m:$('mute').onclick,f:full,i:mini,l:live,escape:()=>menu(false),
+    arrowleft:onRange?null:()=>jump(-5),arrowright:onRange?null:()=>jump(5),arrowup:onRange?null:()=>volume(v.volume+.05),arrowdown:onRange?null:()=>volume(v.volume-.05)}[k];
+  if(f){e.preventDefault();f();wake()}};
+for(const ev of['play','pause','volumechange'])v.addEventListener(ev,()=>{icons();ui()});
+v.addEventListener('pause',wake);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&started&&follow&&!userPaused){if(edge()-v.currentTime>opt.delay+1)live();else if(v.paused)tryPlay()}});
+
+v.volume=+store.get('vol','1');v.disableRemotePlayback=true;
+icons();marks();wake();
+if(!MS){ended=true;say('Atualize o navegador','Para assistir no iPhone é preciso iOS 17.1 ou mais novo. No Android e no computador, use o Chrome.');badge('Sem suporte')}
+else{say('Conectando','',true);connect()}
+</script>
+</body>
+</html>

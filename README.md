@@ -1,0 +1,70 @@
+<p align="center"><img src="docs/icone.png" width="112" alt="Logo do BlayLive"></p>
+
+<h1 align="center">BlayLive</h1>
+
+<p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular.</p>
+
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar o BlayLive.exe</b></a> · Windows 11 · 26 MB · grátis</p>
+
+![Tela do BlayLive](docs/tela.png)
+
+## Como usar
+
+1. Baixe e abra o `BlayLive.exe`. É um arquivo só: não instala nada nem pede conta.
+2. Escolha **Tela inteira** ou **Aplicativo / jogo**.
+3. Clique em **Transmitir**, copie o link e mande para quem vai assistir.
+
+O Windows pode mostrar "O Windows protegeu o computador", porque o programa não tem assinatura digital. Para abrir: **Mais informações → Executar assim mesmo**. Para conferir se o arquivo é o original, compare o SHA-256 dele com o da página do release.
+
+## O que ele faz
+
+- **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
+- **O Discord nunca vai no som.**
+- **Qualidade:** 720p30, 1080p60, 1440p120 ou personalizada, até 4K e 120 fps.
+- **GPU ou processador,** você escolhe quem faz o trabalho.
+- **Troca no ar:** mude de janela, qualidade ou GPU/CPU sem parar. O link continua o mesmo.
+- **Link novo a cada transmissão:** ao parar, o antigo deixa de funcionar.
+- **Player completo:** volume, tela cheia, voltar alguns minutos e ajuste de atraso.
+- **Leve:** com outra janela na frente e sem transmitir, quase não usa processador.
+
+O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) chegou a 65 fps.
+## Como funciona
+
+| Parte | Arquivo | O que faz |
+|---|---|---|
+| Captura | `src/capture.rs`, `src/gfx.rs` | Windows Graphics Capture; redimensiona e converte na GPU |
+| Vídeo | `src/encoder.rs` | H.264 pelo chip da GPU ou pelo processador (Media Foundation) |
+| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o Discord |
+| Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | MP4 fragmentado por WebSocket |
+| Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
+| Interface | `src/ui.rs` | egui |
+
+O link abre junto com o programa (uns 10 segundos) e é testado pela internet antes de aparecer. Ele fica assim: `live.blay.workers.dev/29KG9F` (encurtador próprio, veja `servidor/LEIA-ME.md`). Se o encurtador falhar, aparece o completo: `palavras.trycloudflare.com/29KG9F`.
+
+O código do link muda a cada transmissão. Trocar de tela, qualidade ou GPU/CPU no ar **não** muda o link.
+
+## Compilar
+
+Precisa do Rust (`stable-x86_64-pc-windows-gnu`) e do cloudflared, que não está no repositório: baixe o `cloudflared-windows-amd64.exe` da [versão 2026.12.2](https://github.com/cloudflare/cloudflared/releases/tag/2026.12.2) e salve como `assets/cloudflared.exe`.
+
+Se for distribuir a sua própria versão, use o seu encurtador: troque o endereço em `servidor/endereco.txt` (ou deixe vazio para usar o link completo).
+
+```powershell
+.\build.ps1            # gera BlayLive.exe na pasta do projeto
+.\build.ps1 test       # testes
+.\build.ps1 test '--' --ignored --test-threads=1   # testes com som e internet de verdade
+```
+
+`tools/dlltool` substitui o `dlltool` que vem no Rust "gnu", que depende de um assembler não incluído.
+
+## Limites conhecidos
+
+- O túnel gratuito da Cloudflare (sem conta) é feito para testes: não tem garantia de funcionamento e tem limite de uso. Para distribuir o programa a muita gente, use domínio e servidor próprios: só `src/tunnel.rs` precisa mudar.
+- Quem transmite envia o vídeo para cada espectador: a internet de envio limita quantas pessoas assistem (1080p60 usa uns 8 Mbps por pessoa).
+- Com o Discord aberto **dentro do navegador**, o Windows não permite separar os sons: o navegador inteiro fica mudo na transmissão até ser fechado.
+- Duas janelas do mesmo navegador compartilham o som.
+- iPhone precisa de iOS 17.1 ou mais novo.
+
+## Licença
+
+Código aberto, licença [MIT](LICENSE). Partes de terceiros em `licenses/`: cloudflared (Apache 2.0) e fonte Archivo (OFL).

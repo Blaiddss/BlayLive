@@ -1,0 +1,47 @@
+[package]
+name = "blaylive"
+version = "1.0.0"
+edition = "2021"
+description = "BlayLive - transmissão de tela e áudio"
+
+[[bin]]
+name = "BlayLive"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit"] }
+egui = "0.38"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+miniz_oxide = "0.8"
+raw-window-handle = "0.6"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+  "Foundation", "Foundation_Metadata", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", 
+  "Security_Authorization_AppCapabilityAccess",
+  "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_Media_KernelStreaming",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
+  "Win32_Storage_Xps", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_Security", "Wdk_System_SystemServices",
+]
+
+[dependencies.windows-core]
+version = "0.62"
+
+[build-dependencies]
+miniz_oxide = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = true
+
+[profile.dev]
+debug = false
+opt-level = 1
+

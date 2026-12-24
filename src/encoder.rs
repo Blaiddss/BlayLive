@@ -1,0 +1,535 @@
+//! Codificação H.264 pela Media Foundation: chip de vídeo da GPU (AMF/QuickSync/NVENC,
+//! através do driver) ou processador.
+use crate::gfx::Gpu;
+use std::mem::ManuallyDrop;
+use windows::core::{Interface, Result, GUID};
+use windows::Win32::Foundation::{E_FAIL, LUID};
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct VideoConfig {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate: u32,
+}
+
+/// Um quadro H.264 pronto (NALs com prefixo de tamanho, formato do MP4).
+pub struct Packet {
+    pub data: Vec<u8>,
+    pub key: bool,
+    /// Microssegundos.
+    pub pts: u64,
+}
+
+pub struct Encoder {
+    mft: IMFTransform,
+    events: Option<IMFMediaEventGenerator>,
+    codec: Option<ICodecAPI>,
+    staging: Option<ID3D11Texture2D>,
+    _manager: Option<IMFDXGIDeviceManager>,
+    gpu: Gpu,
+    cfg: VideoConfig,
+    ids: (u32, u32),
+    provides: bool,
+    out_size: u32,
+    credits: u32,
+    pub in_flight: u32,
+    pub sps: Vec<u8>,
+    pub pps: Vec<u8>,
+}
+
+fn pack(a: u32, b: u32) -> u64 {
+    ((a as u64) << 32) | b as u64
+}
+
+fn var_u32(v: u32) -> VARIANT {
+    VARIANT::from(v)
+}
+
+fn var_bool(v: bool) -> VARIANT {
+    VARIANT::from(v)
+}
+
+unsafe fn find(hardware: Option<(u32, i32)>) -> Result<Vec<IMFActivate>> {
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_H264,
+    };
+    let mut attrs = None;
+    MFCreateAttributes(&mut attrs, 1)?;
+    let attrs = attrs.unwrap();
+    let flags = if let Some((lo, hi)) = hardware {
+        let luid = LUID {
+            LowPart: lo,
+            HighPart: hi,
+        };
+        let bytes = std::slice::from_raw_parts(&luid as *const _ as *const u8, 8);
+        attrs.SetBlob(&MFT_ENUM_ADAPTER_LUID, bytes)?;
+        MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER
+    } else {
+        MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER
+    };
+    let (mut list, mut n) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
+    MFTEnum2(
+        MFT_CATEGORY_VIDEO_ENCODER,
+        flags,
+        None,
+        Some(&output),
+        &attrs,
+        &mut list,
+        &mut n,
+    )?;
+    let mut out = Vec::new();
+    for i in 0..n as usize {
+        if let Some(a) = std::ptr::read(list.add(i)) {
+            out.push(a);
+        }
+    }
+    CoTaskMemFree(Some(list as *const _));
+    Ok(out)
+}
+
+/// A placa tem codificador H.264 por hardware?
+pub fn has_hardware(luid: (u32, i32)) -> bool {
+    unsafe { find(Some(luid)).is_ok_and(|v| !v.is_empty()) }
+}
+
+impl Encoder {
+    pub fn new(gpu: &Gpu, hardware: Option<(u32, i32)>, cfg: VideoConfig) -> Result<Self> {
+        let mut last = windows::core::Error::from_hresult(E_FAIL);
+        for act in unsafe { find(hardware)? } {
+            match unsafe { Self::open(gpu, &act, hardware.is_some(), cfg) } {
+                Ok(e) => return Ok(e),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    unsafe fn open(gpu: &Gpu, act: &IMFActivate, hw: bool, cfg: VideoConfig) -> Result<Self> {
+        let mft: IMFTransform = act.ActivateObject()?;
+        let mut manager = None;
+        let mut events = None;
+        if hw {
+            let attrs = mft.GetAttributes()?;
+            if attrs.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) != 0 {
+                attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+                events = Some(mft.cast::<IMFMediaEventGenerator>()?);
+            }
+            let (mut token, mut m) = (0, None);
+            MFCreateDXGIDeviceManager(&mut token, &mut m)?;
+            let m = m.unwrap();
+            m.ResetDevice(&gpu.device, token)?;
+            mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, m.as_raw() as usize)?;
+            manager = Some(m);
+        }
+        let mut ids = ([0u32; 1], [0u32; 1]);
+        let _ = mft.GetStreamIDs(&mut ids.0, &mut ids.1);
+        let ids = (ids.0[0], ids.1[0]);
+
+        // Ajustes de baixa latência. Cada driver aceita um conjunto diferente, então as
+        // recusas são ignoradas.
+        let codec: Option<ICodecAPI> = mft.cast().ok();
+        let set = |k: &GUID, v: VARIANT| {
+            if let Some(c) = &codec {
+                let _ = c.SetValue(k, &v);
+            }
+        };
+        set(
+            &CODECAPI_AVEncCommonRateControlMode,
+            var_u32(eAVEncCommonRateControlMode_CBR.0 as u32),
+        );
+        set(&CODECAPI_AVEncCommonMeanBitRate, var_u32(cfg.bitrate));
+        set(&CODECAPI_AVEncCommonMaxBitRate, var_u32(cfg.bitrate));
+        set(&CODECAPI_AVEncMPVGOPSize, var_u32(cfg.fps * 2));
+        set(&CODECAPI_AVEncMPVDefaultBPictureCount, var_u32(0));
+        // Acima de 1080p60 a placa precisa trabalhar em vários quadros ao mesmo tempo para dar
+        // conta (1440p sobe de 80 para 120 fps em uma Radeon integrada), ao custo de uns 30 ms.
+        let heavy = cfg.width as u64 * cfg.height as u64 * cfg.fps as u64 > 130_000_000;
+        set(&CODECAPI_AVLowLatencyMode, var_bool(!(hw && heavy)));
+        if !hw {
+            // Prioriza velocidade para o processador dar conta.
+            set(&CODECAPI_AVEncCommonQualityVsSpeed, var_u32(20));
+        }
+
+        let common = |t: &IMFMediaType| -> Result<()> {
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            t.SetUINT64(&MF_MT_FRAME_SIZE, pack(cfg.width, cfg.height))?;
+            t.SetUINT64(&MF_MT_FRAME_RATE, pack(cfg.fps, 1))?;
+            t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+            t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+            t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+            t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+            t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+            t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)
+        };
+        let out = MFCreateMediaType()?;
+        common(&out)?;
+        out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        out.SetUINT32(&MF_MT_AVG_BITRATE, cfg.bitrate)?;
+        out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+        if mft.SetOutputType(ids.1, &out, 0).is_err() {
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)?;
+            mft.SetOutputType(ids.1, &out, 0)?;
+        }
+        let input = MFCreateMediaType()?;
+        common(&input)?;
+        input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+        mft.SetInputType(ids.0, &input, 0)?;
+
+        let info = mft.GetOutputStreamInfo(ids.1)?;
+        let provides = info.dwFlags
+            & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0)
+                as u32
+            != 0;
+        let staging = if hw {
+            None
+        } else {
+            Some(gpu.texture(cfg.width, cfg.height, DXGI_FORMAT_NV12, 0, true)?)
+        };
+        mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+        mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        Ok(Self {
+            mft,
+            events,
+            codec,
+            staging,
+            _manager: manager,
+            gpu: gpu.clone(),
+            cfg,
+            ids,
+            provides,
+            out_size: info.cbSize.max(cfg.width * cfg.height * 3 / 2),
+            credits: 0,
+            in_flight: 0,
+            sps: vec![],
+            pps: vec![],
+        })
+    }
+
+    pub fn force_key(&self) {
+        if let Some(c) = &self.codec {
+            unsafe {
+                let _ = c.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &var_u32(1));
+            }
+        }
+    }
+
+    pub fn set_bitrate(&self, bps: u32) {
+        if let Some(c) = &self.codec {
+            unsafe {
+                let _ = c.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &var_u32(bps));
+                let _ = c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &var_u32(bps));
+            }
+        }
+    }
+
+    /// O codificador consegue receber mais um quadro agora?
+    pub fn ready(&self) -> bool {
+        self.events.is_none() || self.credits > 0
+    }
+
+    pub fn push(&mut self, nv12: &ID3D11Texture2D, pts_us: u64) -> Result<()> {
+        unsafe {
+            let buffer = if let Some(staging) = &self.staging {
+                self.read_back(nv12, staging)?
+            } else {
+                let b = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, nv12, 0, false)?;
+                b.SetCurrentLength(b.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+                b
+            };
+            let s = MFCreateSample()?;
+            s.AddBuffer(&buffer)?;
+            s.SetSampleTime(pts_us as i64 * 10)?;
+            s.SetSampleDuration(10_000_000 / self.cfg.fps as i64)?;
+            self.mft.ProcessInput(self.ids.0, &s, 0)?;
+        }
+        self.credits = self.credits.saturating_sub(1);
+        self.in_flight += 1;
+        Ok(())
+    }
+
+    /// Copia o quadro da GPU para a memória do processador.
+    unsafe fn read_back(
+        &self,
+        tex: &ID3D11Texture2D,
+        staging: &ID3D11Texture2D,
+    ) -> Result<IMFMediaBuffer> {
+        let (w, h) = (self.cfg.width as usize, self.cfg.height as usize);
+        let size = w * h * 3 / 2;
+        let buffer = MFCreateMemoryBuffer(size as u32)?;
+        self.gpu.ctx.CopyResource(staging, tex);
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        self.gpu
+            .ctx
+            .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+        let mut dst = std::ptr::null_mut();
+        let locked = buffer.Lock(&mut dst, None, None);
+        if locked.is_ok() {
+            for y in 0..h * 3 / 2 {
+                std::ptr::copy_nonoverlapping(
+                    (map.pData as *const u8).add(y * map.RowPitch as usize),
+                    dst.add(y * w),
+                    w,
+                );
+            }
+            buffer.Unlock()?;
+        }
+        self.gpu.ctx.Unmap(staging, 0);
+        locked?;
+        buffer.SetCurrentLength(size as u32)?;
+        Ok(buffer)
+    }
+
+    /// Recolhe os quadros que já ficaram prontos, sem esperar.
+    pub fn drain(&mut self, out: &mut Vec<Packet>) -> Result<()> {
+        if let Some(ev) = self.events.clone() {
+            while let Ok(e) = unsafe { ev.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                let kind = MF_EVENT_TYPE(unsafe { e.GetType()? } as i32);
+                if kind == METransformNeedInput {
+                    self.credits += 1;
+                } else if kind == METransformHaveOutput {
+                    self.pull(out)?;
+                }
+            }
+        } else {
+            while self.pull(out)? {}
+        }
+        Ok(())
+    }
+
+    fn pull(&mut self, out: &mut Vec<Packet>) -> Result<bool> {
+        unsafe {
+            let own = if self.provides {
+                None
+            } else {
+                let s = MFCreateSample()?;
+                s.AddBuffer(&MFCreateMemoryBuffer(self.out_size)?)?;
+                Some(s)
+            };
+            let mut buf = [MFT_OUTPUT_DATA_BUFFER {
+                dwStreamID: self.ids.1,
+                pSample: ManuallyDrop::new(own),
+                dwStatus: 0,
+                pEvents: ManuallyDrop::new(None),
+            }];
+            let mut status = 0;
+            let r = self.mft.ProcessOutput(0, &mut buf, &mut status);
+            let sample = ManuallyDrop::take(&mut buf[0].pSample);
+            drop(ManuallyDrop::take(&mut buf[0].pEvents));
+            match r {
+                Ok(()) => {}
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(false),
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    let t = self.mft.GetOutputAvailableType(self.ids.1, 0)?;
+                    self.mft.SetOutputType(self.ids.1, &t, 0)?;
+                    return Ok(true);
+                }
+                Err(e) => return Err(e),
+            }
+            self.in_flight = self.in_flight.saturating_sub(1);
+            let Some(sample) = sample else { return Ok(true) };
+            let pts = (sample.GetSampleTime()?.max(0) / 10) as u64;
+            let b = sample.ConvertToContiguousBuffer()?;
+            let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+            b.Lock(&mut p, None, Some(&mut n))?;
+            let raw = std::slice::from_raw_parts(p, n as usize).to_vec();
+            b.Unlock()?;
+            if self.sps.is_empty() {
+                self.header_from_type();
+            }
+            let mut data = Vec::with_capacity(raw.len() + 16);
+            let mut key = false;
+            for nal in annexb(&raw) {
+                match nal[0] & 31 {
+                    7 => self.sps = nal.to_vec(),
+                    8 => self.pps = nal.to_vec(),
+                    t @ (1 | 5) => {
+                        key |= t == 5;
+                        data.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+                        data.extend_from_slice(nal);
+                    }
+                    _ => {}
+                }
+            }
+            if !data.is_empty() {
+                out.push(Packet { data, key, pts });
+            }
+            Ok(true)
+        }
+    }
+
+    /// Alguns drivers entregam SPS/PPS só no tipo de saída, e não junto do vídeo.
+    unsafe fn header_from_type(&mut self) {
+        let Ok(t) = self.mft.GetOutputCurrentType(self.ids.1) else {
+            return;
+        };
+        let n = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).unwrap_or(0);
+        let mut blob = vec![0u8; n as usize];
+        if n > 0 && t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut blob, None).is_ok() {
+            for nal in annexb(&blob) {
+                match nal[0] & 31 {
+                    7 => self.sps = nal.to_vec(),
+                    8 => self.pps = nal.to_vec(),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            if self._manager.is_some() {
+                let _ = self.mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+            }
+            if let Ok(s) = self.mft.cast::<IMFShutdown>() {
+                let _ = s.Shutdown();
+            }
+        }
+    }
+}
+
+/// Separa um fluxo Annex B (00 00 01 / 00 00 00 01) nos NALs que o compõem.
+pub fn annexb(d: &[u8]) -> Vec<&[u8]> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 3 <= d.len() {
+        if d[i + 2] > 1 {
+            i += 3;
+        } else if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 {
+            starts.push(i + 3);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for (k, &s) in starts.iter().enumerate() {
+        let mut e = starts.get(k + 1).map_or(d.len(), |n| n - 3);
+        while e > s && d[e - 1] == 0 {
+            e -= 1;
+        }
+        if e > s {
+            out.push(&d[s..e]);
+        }
+    }
+    out
+}
+
+/// Codificador AAC do Windows: recebe PCM 48 kHz estéreo e devolve quadros de 1024 amostras.
+pub struct Aac {
+    mft: IMFTransform,
+}
+
+pub const AAC_CONFIG: [u8; 2] = [0x11, 0x90]; // AAC-LC, 48 kHz, 2 canais
+
+impl Aac {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let info = MFT_REGISTER_TYPE_INFO {
+                guidMajorType: MFMediaType_Audio,
+                guidSubtype: MFAudioFormat_AAC,
+            };
+            let (mut list, mut n) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
+            MFTEnumEx(
+                MFT_CATEGORY_AUDIO_ENCODER,
+                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                None,
+                Some(&info),
+                &mut list,
+                &mut n,
+            )?;
+            let mut first = None;
+            for i in 0..n as usize {
+                let a = std::ptr::read(list.add(i));
+                first = first.or(a);
+            }
+            CoTaskMemFree(Some(list as *const _));
+            let act = first.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+            let mft: IMFTransform = act.ActivateObject()?;
+            let common = |t: &IMFMediaType| -> Result<()> {
+                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)?;
+                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+                t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+            };
+            let i = MFCreateMediaType()?;
+            common(&i)?;
+            i.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+            i.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+            i.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 192_000)?;
+            let o = MFCreateMediaType()?;
+            common(&o)?;
+            o.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+            o.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?; // 192 kbps
+            mft.SetInputType(0, &i, 0)?;
+            mft.SetOutputType(0, &o, 0)?;
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            Ok(Self { mft })
+        }
+    }
+
+    pub fn encode(&mut self, pcm: &[i16], out: &mut Vec<Vec<u8>>) -> Result<()> {
+        unsafe {
+            let bytes = std::mem::size_of_val(pcm);
+            let b = MFCreateMemoryBuffer(bytes as u32)?;
+            let mut p = std::ptr::null_mut();
+            b.Lock(&mut p, None, None)?;
+            std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, p, bytes);
+            b.Unlock()?;
+            b.SetCurrentLength(bytes as u32)?;
+            let s = MFCreateSample()?;
+            s.AddBuffer(&b)?;
+            s.SetSampleTime(0)?;
+            s.SetSampleDuration(pcm.len() as i64 / 2 * 10_000_000 / 48000)?;
+            self.mft.ProcessInput(0, &s, 0)?;
+            loop {
+                let s = MFCreateSample()?;
+                s.AddBuffer(&MFCreateMemoryBuffer(8192)?)?;
+                let mut buf = [MFT_OUTPUT_DATA_BUFFER {
+                    pSample: ManuallyDrop::new(Some(s)),
+                    ..Default::default()
+                }];
+                let mut st = 0;
+                let r = self.mft.ProcessOutput(0, &mut buf, &mut st);
+                let sample = ManuallyDrop::take(&mut buf[0].pSample);
+                drop(ManuallyDrop::take(&mut buf[0].pEvents));
+                match r {
+                    Ok(()) => {}
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+                let b = sample.unwrap().ConvertToContiguousBuffer()?;
+                let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+                b.Lock(&mut p, None, Some(&mut n))?;
+                out.push(std::slice::from_raw_parts(p, n as usize).to_vec());
+                b.Unlock()?;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::annexb;
+
+    #[test]
+    fn separa_nals() {
+        let d = [
+            0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 0, 7,
+        ];
+        assert_eq!(
+            annexb(&d),
+            vec![&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 9, 0, 7][..]]
+        );
+    }
+}

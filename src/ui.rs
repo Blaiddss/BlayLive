@@ -1,0 +1,1299 @@
+//! Interface. Tudo é desenhado direto no egui e só redesenha quando algo muda:
+//! parado, o programa quase não usa CPU nem GPU.
+use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
+use crate::engine::{self, Device, Quality, Shared, Wanted};
+use crate::{encoder, gfx};
+use eframe::egui;
+use egui::epaint::{Mesh, RectShape};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::*;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const BG: Color32 = Color32::from_rgb(5, 5, 5);
+const INK: Color32 = Color32::from_rgb(244, 244, 245);
+const DIM: Color32 = Color32::from_rgb(142, 142, 150);
+/// Texto secundário sobre a parte clara do fundo.
+const SOFT: Color32 = Color32::from_rgb(216, 216, 221);
+const LIVE: Color32 = Color32::from_rgb(255, 68, 56);
+
+fn white(a: f32) -> Color32 {
+    Color32::from_white_alpha((a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+fn black(a: f32) -> Color32 {
+    Color32::from_black_alpha((a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+fn body(s: f32) -> FontId {
+    FontId::proportional(s)
+}
+fn bold(s: f32) -> FontId {
+    FontId::new(s, FontFamily::Name("bold".into()))
+}
+fn head(s: f32) -> FontId {
+    FontId::new(s, FontFamily::Name("head".into()))
+}
+fn ease(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let (a, b) = (Rgba::from(a), Rgba::from(b));
+    Color32::from(a * (1.0 - t) + b * t)
+}
+
+/// Reduz sem serrilhar nas miniaturas pequenas.
+const SMOOTH: TextureOptions = TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
+
+const RESOLUTIONS: [(&str, u32, u32); 5] = [
+    ("720p", 1280, 720),
+    ("1080p", 1920, 1080),
+    ("1440p", 2560, 1440),
+    ("2K", 2048, 1152),
+    ("4K", 3840, 2160),
+];
+const PRESETS: [(&str, Quality); 3] = [
+    ("720p", Quality { width: 1280, height: 720, fps: 30 }),
+    ("1080p", Quality { width: 1920, height: 1080, fps: 60 }),
+    ("1440p", Quality { width: 2560, height: 1440, fps: 120 }),
+];
+
+#[derive(Default)]
+struct Lists {
+    screens: Vec<Source>,
+    windows: Vec<Source>,
+    /// Fotos novas ainda não enviadas para a tela.
+    shots: Vec<(Target, Vec<u8>)>,
+    gpus: Option<Vec<gfx::Adapter>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Source,
+    Quality,
+    Device,
+}
+
+pub struct App {
+    lists: Arc<Mutex<Lists>>,
+    active: Arc<AtomicBool>,
+    screens: Vec<Source>,
+    windows: Vec<Source>,
+    gpus: Vec<gfx::Adapter>,
+    textures: HashMap<Target, TextureHandle>,
+    born: Instant,
+    mark: TextureHandle,
+    shade: TextureHandle,
+    glow: Glow,
+    glow_last: Instant,
+    moving: bool,
+    page: Page,
+    page_since: Instant,
+    apps: bool,
+    source: Option<Source>,
+    preset: usize,
+    custom_res: usize,
+    custom_fps: u32,
+    device: Option<Device>,
+    saved_device: Option<String>,
+    cursor: bool,
+    session: Option<Arc<Shared>>,
+    error: Option<String>,
+    toast: Option<(Instant, String)>,
+    copied: Option<Instant>,
+    link_since: Option<Instant>,
+}
+
+pub fn run() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title("BlayLive")
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([860.0, 600.0])
+            .with_drag_and_drop(false)
+            .with_icon(icon()),
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native("BlayLive", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+/// Ícone da janela e marca, gerados por `tools/icone.ps1 -Logo N`.
+fn icon() -> IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icone.png")).unwrap_or_default()
+}
+
+fn load_mark(ctx: &Context) -> TextureHandle {
+    let i = eframe::icon_data::from_png_bytes(include_bytes!("../assets/marca.png")).unwrap_or_default();
+    let img = ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &i.rgba);
+    ctx.load_texture("marca", img, SMOOTH)
+}
+
+/// Sombra de baixo do destaque: transparente em cima, quase preta embaixo.
+fn load_shade(ctx: &Context) -> TextureHandle {
+    let px = (0..64).map(|y| black(0.96 * (y as f32 / 63.0).powf(0.8))).collect();
+    ctx.load_texture("sombra", ColorImage::new([1, 64], px), TextureOptions::LINEAR)
+}
+
+const FULL_UV: Rect = Rect { min: pos2(0.0, 0.0), max: pos2(1.0, 1.0) };
+
+/// Fundo: luz cinza que passeia devagar pelo topo. São só umas centenas de pontos coloridos;
+/// quem mistura as cores é a placa de vídeo.
+#[derive(Clone, Copy)]
+struct Glow {
+    area: Rect,
+    t: f32,
+}
+
+impl Glow {
+    /// O movimento é tão lento que, entre dois quadros, a cor muda cerca de um tom:
+    /// mais quadros gastariam mais sem ficar mais suave.
+    const FRAME: Duration = Duration::from_millis(100);
+    /// 1.0 = velocidade original.
+    const SPEED: f32 = 1.4;
+
+    fn color(&self, q: Pos2) -> f32 {
+        let (x, y) = ((q.x - self.area.min.x) / self.area.width(), (q.y - self.area.min.y) / self.area.height());
+        let blob = |cx: f32, cy: f32, rx: f32, ry: f32| (-((x - cx) / rx).powi(2) - ((y - cy) / ry).powi(2)).exp();
+        let t = self.t;
+        let main = blob(0.34 + 0.20 * (t * 0.23).sin(), -0.06 + 0.10 * (t * 0.31).cos(), 0.46, 0.52);
+        let side = blob(0.02 + 0.10 * (t * 0.19).cos(), 0.16 + 0.16 * (t * 0.27).sin(), 0.30, 0.42);
+        let far = blob(0.80 + 0.16 * (t * 0.17).sin(), 0.98 + 0.10 * (t * 0.21).cos(), 0.36, 0.30);
+        5.0 + 92.0 * main + 30.0 * side + 26.0 * far
+    }
+
+    /// Pinta um pedaço do fundo, com opacidade diferente em cima e embaixo.
+    fn paint(&self, p: &Painter, r: Rect, top: f32, bottom: f32) {
+        let (nx, ny) = ((r.width() / 48.0).ceil().max(1.0) as u32, (r.height() / 40.0).ceil().max(1.0) as u32);
+        let mut m = Mesh::default();
+        for j in 0..=ny {
+            for i in 0..=nx {
+                let k = vec2(i as f32 / nx as f32, j as f32 / ny as f32);
+                let q = r.min + k * r.size();
+                let c = self.color(q).min(255.0) as u8;
+                m.colored_vertex(q, Color32::from_gray(c).gamma_multiply(top + (bottom - top) * k.y));
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                let a = j * (nx + 1) + i;
+                m.add_triangle(a, a + 1, a + nx + 2);
+                m.add_triangle(a, a + nx + 2, a + nx + 1);
+            }
+        }
+        p.add(m);
+    }
+}
+
+/// O Windows está com "Efeitos de animação" ligado?
+fn animations_on() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let mut on = windows::core::BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), Default::default());
+    }
+    on.as_bool()
+}
+fn config_path() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("BlayLive/config.txt"))
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext) -> Self {
+        let mut fonts = FontDefinitions::default();
+        let data = include_bytes!("../assets/Archivo.ttf");
+        for (name, weight, width) in [("body", 480.0, 100.0), ("bold", 640.0, 104.0), ("head", 740.0, 125.0)] {
+            let mut f = FontData::from_static(data);
+            f.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight), (b"wdth", width)]);
+            fonts.font_data.insert(name.into(), Arc::new(f));
+        }
+        let fallback = fonts.families[&FontFamily::Proportional].clone();
+        for (family, name) in [
+            (FontFamily::Proportional, "body"),
+            (FontFamily::Name("bold".into()), "bold"),
+            (FontFamily::Name("head".into()), "head"),
+        ] {
+            let mut list = vec![name.to_string()];
+            list.extend(fallback.clone());
+            fonts.families.insert(family, list);
+        }
+        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_theme(Theme::Dark);
+        cc.egui_ctx.all_styles_mut(|s| {
+            s.visuals.panel_fill = BG;
+            s.visuals.override_text_color = Some(INK);
+            s.visuals.selection.bg_fill = white(0.25);
+            s.spacing.item_spacing = Vec2::ZERO;
+            s.spacing.scroll.floating = true;
+            s.interaction.selectable_labels = false;
+            for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.hovered, &mut s.visuals.widgets.active] {
+                w.corner_radius = CornerRadius::same(12);
+                w.weak_bg_fill = Color32::from_rgb(26, 26, 28);
+                w.bg_stroke = Stroke::NONE;
+            }
+        });
+        dark_title_bar(cc);
+        engine::prepare();
+
+        let lists = Arc::new(Mutex::new(Lists::default()));
+        let active = Arc::new(AtomicBool::new(true));
+        let (l, a, ctx) = (lists.clone(), active.clone(), cc.egui_ctx.clone());
+        std::thread::spawn(move || scan(&l, &a, &ctx));
+
+        let mut app = Self {
+            lists,
+            active,
+            screens: vec![],
+            windows: vec![],
+            gpus: vec![],
+            textures: HashMap::new(),
+            born: Instant::now(),
+            mark: load_mark(&cc.egui_ctx),
+            shade: load_shade(&cc.egui_ctx),
+            glow: Glow { area: Rect::ZERO, t: 0.0 },
+            glow_last: Instant::now(),
+            moving: animations_on(),
+            page: Page::Source,
+            page_since: Instant::now() + Duration::from_millis(850),
+            apps: false,
+            source: None,
+            preset: 1,
+            custom_res: 1,
+            custom_fps: 60,
+            device: None,
+            saved_device: None,
+            cursor: true,
+            session: None,
+            error: None,
+            toast: None,
+            copied: None,
+            link_since: None,
+        };
+        app.load();
+        app
+    }
+
+    fn load(&mut self) {
+        let Some(text) = config_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+            return;
+        };
+        for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+            let n = v.parse::<u32>().unwrap_or(0);
+            match k {
+                "preset" => self.preset = (n as usize).min(3),
+                "res" => self.custom_res = (n as usize).min(RESOLUTIONS.len() - 1),
+                "fps" => self.custom_fps = n.clamp(1, 120),
+                "cursor" => self.cursor = n != 0,
+                "device" => self.saved_device = Some(v.to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    fn save(&self) {
+        let device = match self.device {
+            Some(Device::Cpu) => "cpu".to_string(),
+            Some(Device::Gpu(l)) => self.gpus.iter().find(|g| g.luid == l).map_or(String::new(), |g| g.name.clone()),
+            None => String::new(),
+        };
+        if let Some(p) = config_path() {
+            let _ = std::fs::create_dir_all(p.parent().unwrap());
+            let _ = std::fs::write(
+                p,
+                format!(
+                    "preset={}\nres={}\nfps={}\ncursor={}\ndevice={device}\n",
+                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8
+                ),
+            );
+        }
+    }
+
+    fn quality(&self) -> Quality {
+        if let Some((_, q)) = PRESETS.get(self.preset) {
+            return *q;
+        }
+        let (_, width, height) = RESOLUTIONS[self.custom_res];
+        Quality { width, height, fps: self.custom_fps }
+    }
+
+    fn quality_name(&self) -> String {
+        let name = PRESETS.get(self.preset).map_or(RESOLUTIONS[self.custom_res].0, |p| p.0);
+        format!("{name} · {} fps", self.quality().fps)
+    }
+
+    fn wanted(&self) -> Option<Wanted> {
+        Some(Wanted {
+            source: self.source.clone()?,
+            quality: self.quality(),
+            device: self.device?,
+            cursor: self.cursor,
+        })
+    }
+
+    /// Aplica a escolha. No ar, a troca é imediata e o link continua o mesmo.
+    fn apply(&mut self) {
+        self.save();
+        if let (Some(s), Some(w)) = (&self.session, self.wanted()) {
+            s.change(w);
+        }
+    }
+
+    fn pick(&mut self, s: Source) {
+        self.apps = matches!(s.target, Target::Window(_));
+        if self.session.is_some() && self.source.as_ref().map(|c| c.target) != Some(s.target) {
+            self.toast = Some((Instant::now(), format!("Agora no ar: {}. O link é o mesmo.", s.title)));
+        }
+        self.source = Some(s);
+        self.apply();
+    }
+
+    fn go(&mut self, page: Page) {
+        if self.page != page {
+            self.page = page;
+            self.page_since = Instant::now();
+        }
+    }
+
+    fn start(&mut self) {
+        self.error = None;
+        self.copied = None;
+        self.link_since = None;
+        let Some(w) = self.wanted() else { return };
+        match engine::start(w, true) {
+            Ok(s) => self.session = Some(s),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.finish();
+            self.toast = Some((Instant::now(), "Transmissão encerrada. O próximo link será outro.".into()));
+        }
+    }
+
+    fn sync(&mut self, ctx: &Context) {
+        let mut l = self.lists.lock().unwrap();
+        self.screens.clone_from(&l.screens);
+        self.windows.clone_from(&l.windows);
+        let shots = std::mem::take(&mut l.shots);
+        let gpus = l.gpus.take();
+        drop(l);
+        if let Some(g) = gpus {
+            let saved = self.saved_device.take();
+            self.device = Some(match saved.as_deref() {
+                Some("cpu") => Device::Cpu,
+                Some(n) if g.iter().any(|x| x.name == n) => Device::Gpu(g.iter().find(|x| x.name == n).unwrap().luid),
+                _ => g.first().map_or(Device::Cpu, |x| Device::Gpu(x.luid)),
+            });
+            self.gpus = g;
+        }
+        for (t, px) in shots {
+            let img = ColorImage::from_rgba_unmultiplied([THUMB.0 as usize, THUMB.1 as usize], &px);
+            match self.textures.get_mut(&t) {
+                Some(h) => h.set(img, SMOOTH),
+                None => {
+                    let h = ctx.load_texture("previa", img, SMOOTH);
+                    self.textures.insert(t, h);
+                }
+            }
+        }
+        let known = |t: &Target| self.screens.iter().chain(&self.windows).any(|s| s.target == *t);
+        self.textures.retain(|t, _| known(t));
+        if self.source.is_none() && !self.apps {
+            self.source = self.screens.first().cloned();
+        }
+        // A janela escolhida mudou de título ou foi fechada.
+        if let Some(cur) = &self.source {
+            match self.screens.iter().chain(&self.windows).find(|s| s.target == cur.target) {
+                Some(s) => self.source = Some(s.clone()),
+                None if self.session.is_none() => self.source = None,
+                None => {}
+            }
+        }
+    }
+}
+
+/// Atualiza a lista de janelas e as prévias, uma por vez, só com o BlayLive à vista.
+fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
+    unsafe {
+        use windows::Win32::System::Com::*;
+        use windows::Win32::System::Threading::*;
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+    let refresh = || {
+        let (s, w) = (capture::screens(), capture::windows());
+        let mut l = lists.lock().unwrap();
+        let changed = l.screens != s || l.windows != w;
+        l.screens.clone_from(&s);
+        l.windows.clone_from(&w);
+        drop(l);
+        if changed {
+            ctx.request_repaint();
+        }
+        s.into_iter().chain(w).filter(|x| !x.minimized).map(|x| x.target).collect::<Vec<_>>()
+    };
+    let mut targets = refresh();
+    let gpus = gfx::adapters().into_iter().filter(|a| encoder::has_hardware(a.luid)).collect();
+    lists.lock().unwrap().gpus = Some(gpus);
+    ctx.request_repaint();
+
+    let mut thumbs = Thumbnailer::new().ok();
+    let (mut turn, mut listed, mut first_round) = (0usize, Instant::now(), true);
+    loop {
+        if !active.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
+        if listed.elapsed() > Duration::from_millis(1500) {
+            listed = Instant::now();
+            targets = refresh();
+        }
+        if let Some(t) = targets.get(turn % targets.len().max(1)) {
+            if let Some(px) = thumbs.as_mut().and_then(|x| x.shot(*t)) {
+                let mut l = lists.lock().unwrap();
+                l.shots.retain(|s| s.0 != *t);
+                l.shots.push((*t, px));
+                drop(l);
+                ctx.request_repaint();
+            }
+        }
+        turn += 1;
+        first_round &= turn < targets.len();
+        // Primeira volta rápida para encher a tela; depois, no ritmo de um slideshow.
+        std::thread::sleep(Duration::from_millis(if first_round { 15 } else { 450 }));
+    }
+}
+
+fn dark_title_bar(cc: &eframe::CreationContext) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::*;
+    if let Ok(RawWindowHandle::Win32(h)) = cc.window_handle().map(|h| h.as_raw()) {
+        let hwnd = HWND(h.hwnd.get() as _);
+        let (on, color) = (1u32, 0x0005_0505u32);
+        unsafe {
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &color as *const _ as _, 4);
+            // O BlayLive não aparece na própria transmissão: evita o "espelho infinito" e não
+            // mostra o link para quem assiste. (--visivel desliga, para tirar prints.)
+            if !std::env::args().any(|a| a == "--visivel") {
+                use windows::Win32::UI::WindowsAndMessaging::*;
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
+        }
+    }
+}
+
+fn copy(text: &str) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).is_ok_and(|mem| {
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(mem) as *mut u16, wide.len());
+            let _ = GlobalUnlock(mem);
+            SetClipboardData(13, Some(HANDLE(mem.0))).is_ok() // CF_UNICODETEXT
+        });
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+// ---------------------------------------------------------------- peças
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Apps,
+    Gauge,
+    Chip,
+    Play,
+    Stop,
+    Copy,
+    Check,
+}
+
+fn paint_icon(p: &Painter, c: Pos2, icon: Icon, s: f32, color: Color32) {
+    let st = Stroke::new(1.6, color);
+    let r = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(c + vec2(x, y) * s, vec2(w, h) * s);
+    let line = |a: [f32; 2], b: [f32; 2]| {
+        p.line_segment([c + vec2(a[0], a[1]) * s, c + vec2(b[0], b[1]) * s], st);
+    };
+    match icon {
+        Icon::Apps => {
+            p.rect_stroke(r(-0.45, -0.38, 0.9, 0.76), 4.0, st, StrokeKind::Middle);
+            line([-0.45, -0.13], [0.45, -0.13]);
+        }
+        Icon::Gauge => {
+            let pts = (0..=20)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (0.85 + 1.3 * i as f32 / 20.0);
+                    c + vec2(a.cos(), a.sin()) * 0.45 * s + vec2(0.0, 0.08 * s)
+                })
+                .collect();
+            p.add(Shape::line(pts, st));
+            line([0.0, 0.1], [0.2, -0.16]);
+        }
+        Icon::Chip => {
+            p.rect_stroke(r(-0.3, -0.3, 0.6, 0.6), 3.0, st, StrokeKind::Middle);
+            for k in [-0.13, 0.13] {
+                line([k, -0.48], [k, -0.3]);
+                line([k, 0.3], [k, 0.48]);
+                line([-0.48, k], [-0.3, k]);
+                line([0.3, k], [0.48, k]);
+            }
+        }
+        Icon::Play => {
+            let t = vec![c + vec2(-0.26, -0.38) * s, c + vec2(0.42, 0.0) * s, c + vec2(-0.26, 0.38) * s];
+            p.add(Shape::convex_polygon(t, color, Stroke::new(1.5, color)));
+        }
+        Icon::Stop => {
+            p.rect_filled(r(-0.3, -0.3, 0.6, 0.6), 2.5, color);
+        }
+        Icon::Copy => {
+            p.rect_stroke(r(-0.18, -0.18, 0.6, 0.6), 3.0, st, StrokeKind::Middle);
+            p.add(Shape::line(
+                [[-0.24, 0.18], [-0.42, 0.18], [-0.42, -0.42], [0.18, -0.42], [0.18, -0.24]]
+                    .iter()
+                    .map(|v| c + vec2(v[0], v[1]) * s)
+                    .collect(),
+                st,
+            ));
+        }
+        Icon::Check => {
+            p.add(Shape::line(
+                [[-0.36, 0.02], [-0.1, 0.28], [0.38, -0.26]]
+                    .iter()
+                    .map(|v| c + vec2(v[0], v[1]) * s)
+                    .collect(),
+                Stroke::new(2.2, color),
+            ));
+        }
+    }
+}
+
+fn fit(p: &Painter, text: &str, font: FontId, color: Color32, width: f32, rows: usize) -> Arc<Galley> {
+    let mut job = LayoutJob::simple(text.to_string(), font, color, width.max(10.0));
+    job.wrap = TextWrapping {
+        max_width: width.max(10.0),
+        max_rows: rows,
+        break_anywhere: rows == 1,
+        overflow_character: Some('…'),
+    };
+    p.layout_job(job)
+}
+
+/// Texto com largura limitada; devolve a largura usada.
+fn label(p: &Painter, pos: Pos2, align: Align2, text: &str, font: FontId, color: Color32, width: f32) -> Rect {
+    let g = fit(p, text, font, color, width, 1);
+    let r = align.anchor_size(pos, g.size());
+    p.galley(r.min, g, color);
+    r
+}
+
+struct Touch {
+    r: Response,
+    hover: f32,
+    press: f32,
+}
+
+/// Área clicável com as animações padrão (passar o mouse e apertar) e foco por teclado.
+fn touch(ui: &Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug, name: &str, on: bool) -> Touch {
+    let id = Id::unique(("toque", id));
+    let r = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
+    let ctx = ui.ctx();
+    Touch {
+        hover: ease(ctx.animate_bool_with_time(id.with("h"), r.hovered() || r.has_focus(), 0.16)),
+        press: ctx.animate_bool_with_time(id.with("p"), r.is_pointer_button_down_on(), 0.09),
+        r,
+    }
+}
+
+fn focus_ring(p: &Painter, t: &Touch, rect: Rect, radius: f32) {
+    if t.r.has_focus() {
+        p.rect_stroke(rect.expand(3.0), radius + 3.0, Stroke::new(2.0, white(0.8)), StrokeKind::Middle);
+    }
+}
+
+struct Pill<'a> {
+    text: &'a str,
+    icon: Option<Icon>,
+    /// 0 = vidro escuro, 1 = branco cheio.
+    on: bool,
+    h: f32,
+    font: f32,
+}
+
+fn pill_width(p: &Painter, b: &Pill) -> f32 {
+    let w = p.layout_no_wrap(b.text.into(), bold(b.font), INK).size().x;
+    w + b.h * 0.9 + if b.icon.is_some() { b.font + 8.0 } else { 0.0 }
+}
+
+fn pill(ui: &Ui, p: &Painter, min: Pos2, id: impl std::hash::Hash + std::fmt::Debug + Copy, b: Pill, enabled: bool) -> (Response, Rect) {
+    let rect = Rect::from_min_size(min, vec2(pill_width(p, &b), b.h));
+    let t = touch(ui, rect, id, b.text, b.on);
+    let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("ligado", id)), b.on, 0.22));
+    let (hover, press) = if enabled { (t.hover, t.press) } else { (0.0, 0.0) };
+    let r = rect.shrink2(vec2(rect.width() * 0.02, rect.height() * 0.05) * press);
+    let glass = mix(Color32::from_rgb(28, 28, 30), Color32::from_rgb(48, 48, 51), hover);
+    let mut fill = mix(glass, mix(Color32::WHITE, Color32::from_rgb(222, 222, 226), hover), on);
+    let mut ink = mix(INK, Color32::from_rgb(8, 8, 8), on);
+    if !enabled {
+        fill = Color32::from_rgb(30, 30, 32);
+        ink = Color32::from_rgb(110, 110, 116);
+    }
+    p.rect(r, b.h / 2.0, fill, Stroke::new(1.0, white(0.09 * (1.0 - on))), StrokeKind::Inside);
+    focus_ring(p, &t, r, b.h / 2.0);
+    let mut x = r.min.x + b.h * 0.45;
+    if let Some(i) = b.icon {
+        paint_icon(p, pos2(x + b.font * 0.5, r.center().y), i, b.font, ink);
+        x += b.font + 8.0;
+    }
+    p.text(pos2(x, r.center().y), Align2::LEFT_CENTER, b.text, bold(b.font), ink);
+    (t.r, rect)
+}
+
+/// Etiqueta sem clique.
+fn tag(p: &Painter, min: Pos2, text: &str, dot: Option<Color32>) -> Rect {
+    let g = p.layout_no_wrap(text.into(), bold(13.0), INK);
+    let extra = if dot.is_some() { 15.0 } else { 0.0 };
+    let r = Rect::from_min_size(min, vec2(g.size().x + 28.0 + extra, 32.0));
+    p.rect(r, 16.0, Color32::from_rgba_unmultiplied(16, 16, 17, 225), Stroke::new(1.0, white(0.1)), StrokeKind::Inside);
+    if let Some(c) = dot {
+        p.circle_filled(pos2(r.min.x + 18.0, r.center().y), 4.0, c);
+    }
+    p.galley(pos2(r.min.x + 14.0 + extra, r.center().y - g.size().y / 2.0), g, INK);
+    r
+}
+
+/// Imagem com cantos arredondados, cortada para preencher (`zoom` > 1 aproxima).
+fn picture(p: &Painter, r: Rect, radius: u8, tex: &TextureHandle, zoom: f32, tint: Color32) {
+    let (img, dst) = (THUMB.0 as f32 / THUMB.1 as f32, r.width() / r.height());
+    let size = if dst > img { vec2(1.0, img / dst) } else { vec2(dst / img, 1.0) } / zoom;
+    let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
+    p.add(RectShape::filled(r, radius, tint).with_texture(tex.id(), uv));
+}
+
+// ---------------------------------------------------------------- telas
+
+impl eframe::App for App {
+    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
+        [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0]
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if let Some(s) = self.session.take() {
+            s.finish();
+            std::thread::sleep(Duration::from_millis(350));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let seen = ctx.input(|i| {
+            let v = i.viewport();
+            v.minimized != Some(true) && i.focused
+        });
+        self.active.store(seen, Relaxed);
+        self.sync(&ctx);
+
+        let full = ui.max_rect();
+        let p = ui.painter().clone();
+        // Só anda com a janela em uso: com um jogo na frente, para e não gasta nada.
+        let dt = self.glow_last.elapsed().as_secs_f32();
+        self.glow_last = Instant::now();
+        if seen && self.moving {
+            self.glow.t += dt.min(0.1) * Glow::SPEED;
+            ctx.request_repaint_after(Glow::FRAME);
+        }
+        self.glow.area = full;
+        self.glow.paint(&p, full, 1.0, 1.0);
+
+        let boot = self.born.elapsed().as_secs_f32();
+        if boot > 0.75 {
+            let side = Rect::from_min_max(full.min, pos2(full.min.x + 262.0, full.max.y));
+            let main = Rect::from_min_max(pos2(side.max.x, full.min.y), full.max);
+            self.sidebar(ui, side);
+            self.main(ui, main);
+        }
+        self.toasts(ui, full);
+        if boot < 1.25 {
+            splash(ui, full, boot, &self.mark, self.glow);
+            ctx.request_repaint();
+        } else if self.page_since.elapsed().as_secs_f32() < 0.9 {
+            ctx.request_repaint();
+        }
+        if self.session.is_some() {
+            // No ar, o cronômetro e os números mudam poucas vezes por segundo.
+            ctx.request_repaint_after(Duration::from_millis(if seen { 250 } else { 1000 }));
+        }
+    }
+}
+
+/// Abertura: a marca surge, o nome sai de trás dela e a cortina se abre.
+fn splash(ui: &Ui, full: Rect, t: f32, mark: &TextureHandle, glow: Glow) {
+    let layer = LayerId::new(Order::Foreground, Id::unique("abertura"));
+    let mut p = ui.ctx().layer_painter(layer);
+    let out = ease((t - 0.8) / 0.4);
+    p.set_opacity(1.0 - out);
+    p.rect_filled(full, 0.0, BG);
+    glow.paint(&p, full, 1.0, 1.0);
+    let c = full.center();
+    let s = 68.0 + out * 26.0;
+    let word = ease((t - 0.32) / 0.4);
+    let g = p.layout_no_wrap("BlayLive".into(), head(44.0), white(word));
+    let total = s + (20.0 + g.size().x) * word;
+    let x = c.x - total / 2.0;
+    let k = ease((t - 0.05) / 0.42);
+    let r = Rect::from_center_size(pos2(x + s / 2.0, c.y), Vec2::splat(s * (0.55 + 0.45 * k)));
+    p.image(mark.id(), r, FULL_UV, white(k));
+    p.galley(pos2(x + s + 20.0 - (1.0 - word) * 14.0, c.y - g.size().y / 2.0), g, INK);
+}
+impl App {
+    /// Entrada em cascata: (opacidade, deslocamento vertical) do item `i`.
+    fn enter(&self, i: usize) -> (f32, f32) {
+        let now = Instant::now();
+        let t = if now < self.page_since {
+            0.0
+        } else {
+            (now - self.page_since).as_secs_f32()
+        };
+        let k = ease((t - i.min(12) as f32 * 0.035) / 0.38);
+        (k, (1.0 - k) * 18.0)
+    }
+
+    fn live_time(&self) -> Option<String> {
+        let s = self.session.as_ref()?.clock.elapsed().as_secs();
+        Some(if s >= 3600 {
+            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        } else {
+            format!("{:02}:{:02}", s / 60, s % 60)
+        })
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
+        let p = ui.painter().clone();
+        let x = area.min.x + 22.0;
+        p.image(self.mark.id(), Rect::from_min_size(pos2(x + 2.0, area.min.y + 27.0), Vec2::splat(26.0)), FULL_UV, Color32::WHITE);
+        p.text(pos2(x + 38.0, area.min.y + 40.0), Align2::LEFT_CENTER, "BlayLive", head(19.0), INK);
+
+        let count = self.windows.len().to_string();
+        let device = match self.device {
+            Some(Device::Cpu) => "CPU",
+            Some(_) => "GPU",
+            None => "",
+        };
+        let items = [
+            (Page::Source, Icon::Apps, "Tela e apps", count),
+            (Page::Quality, Icon::Gauge, "Qualidade", self.quality().height.to_string() + "p"),
+            (Page::Device, Icon::Chip, "Desempenho", device.to_string()),
+        ];
+        let top = area.min.y + 84.0;
+        let idx = items.iter().position(|i| i.0 == self.page).unwrap();
+        let y = ui.ctx().animate_value_with_time(Id::unique("nav"), idx as f32 * 56.0, 0.18);
+        let sel = Rect::from_min_size(pos2(x, top + y), vec2(area.width() - 34.0, 50.0));
+        p.rect(sel, 14.0, Color32::from_rgb(24, 24, 26), Stroke::new(1.0, white(0.05)), StrokeKind::Inside);
+        p.rect_filled(Rect::from_min_size(sel.min + vec2(0.0, 14.0), vec2(3.0, 22.0)), 1.5, INK);
+        for (i, (page, icon, text, info)) in items.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(x, top + i as f32 * 56.0), sel.size());
+            let t = touch(ui, r, ("nav", i), text, page == self.page);
+            let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("nav-on", i)), page == self.page, 0.2));
+            let ink = mix(SOFT, INK, on.max(t.hover));
+            let dx = t.hover * 3.0 * (1.0 - on) + t.press;
+            paint_icon(&p, pos2(r.min.x + 32.0 + dx, r.center().y), icon, 18.0, ink);
+            p.text(pos2(r.min.x + 60.0 + dx, r.center().y), Align2::LEFT_CENTER, text, bold(15.5), ink);
+            p.text(pos2(r.max.x - 14.0, r.center().y), Align2::RIGHT_CENTER, info, body(13.0), SOFT);
+            focus_ring(&p, &t, r, 14.0);
+            if t.r.clicked() {
+                self.go(page);
+            }
+        }
+
+        // Cartão de baixo: começa e para a transmissão de qualquer página.
+        let card = Rect::from_min_max(
+            pos2(x, area.max.y - 100.0),
+            pos2(area.max.x - 12.0, area.max.y - 22.0),
+        );
+        let live = self.live_time();
+        let ready = self.source.is_some() && self.device.is_some();
+        let name = if live.is_some() { "Parar transmissão" } else { "Transmitir" };
+        let t = touch(ui, card, "cartao", name, live.is_some());
+        let fill = mix(Color32::from_rgb(17, 17, 18), Color32::from_rgb(29, 29, 31), t.hover);
+        p.rect(card, 22.0, fill, Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+        focus_ring(&p, &t, card, 22.0);
+        let (small, big) = match &live {
+            Some(time) => (format!("No ar há {time}"), "Parar"),
+            None if ready => ("Tudo pronto".into(), "Transmitir"),
+            None => ("Falta escolher".into(), "Aplicativo"),
+        };
+        p.text(card.min + vec2(20.0, 28.0), Align2::LEFT_CENTER, small, body(13.5), DIM);
+        p.text(card.min + vec2(20.0, 50.0), Align2::LEFT_CENTER, big, head(16.5), INK);
+        let c = pos2(card.max.x - 38.0, card.center().y);
+        let radius = 21.0 + t.hover * 1.5 - t.press * 2.0;
+        p.circle_filled(c, radius, if live.is_some() { LIVE } else { white(if ready { 1.0 } else { 0.25 }) });
+        if live.is_some() {
+            paint_icon(&p, c, Icon::Stop, 18.0, Color32::WHITE);
+        } else {
+            paint_icon(&p, c, Icon::Play, 16.0, BG);
+        }
+        if t.r.clicked() {
+            self.main_action(ready);
+        }
+    }
+
+    fn main_action(&mut self, ready: bool) {
+        if self.session.is_some() {
+            self.stop();
+        } else if ready {
+            self.start();
+        } else {
+            self.apps = true;
+            self.go(Page::Source);
+        }
+    }
+
+    fn main(&mut self, ui: &mut Ui, area: Rect) {
+        let inner = Rect::from_min_max(area.min + vec2(14.0, 18.0), area.max - vec2(24.0, 0.0));
+        let hero_h = (inner.height() * 0.44).clamp(250.0, 420.0);
+        let hero = Rect::from_min_size(inner.min, vec2(inner.width(), hero_h));
+        self.hero(ui, hero);
+
+        let below = Rect::from_min_max(pos2(inner.min.x, hero.max.y + 6.0), inner.max);
+        let mut child = ui.new_child(UiBuilder::new().max_rect(below).id_salt("conteudo"));
+        ScrollArea::vertical()
+            .id_salt(self.page as u8)
+            .auto_shrink(false)
+            .show(&mut child, |ui| match self.page {
+                Page::Source => self.sources(ui),
+                Page::Quality => self.qualities(ui),
+                Page::Device => self.devices(ui),
+            });
+        // A lista some suavemente ao passar por baixo do destaque.
+        let edge = Rect::from_min_size(below.min, vec2(below.width(), 14.0));
+        self.glow.paint(ui.painter(), edge, 1.0, 0.0);
+    }
+
+    fn hero(&mut self, ui: &mut Ui, r: Rect) {
+        let t = Instant::now().saturating_duration_since(self.born + Duration::from_millis(850)).as_secs_f32();
+        let k = ease(t / 0.5);
+        let mut p = ui.painter_at(r.expand(4.0));
+        p.multiply_opacity(k);
+        let pad = 24.0;
+
+        // Imagem do que está escolhido, com transição ao trocar.
+        p.rect_filled(r, 28.0, Color32::from_rgb(15, 15, 16));
+        let target = self.source.as_ref().map(|s| s.target);
+        let tex = target.and_then(|t| self.textures.get(&t));
+        let fade = ui.ctx().animate_bool_with_time(Id::unique(("destaque", target)), tex.is_some(), 0.35);
+        if let Some(tex) = tex {
+            picture(&p, r, 28, tex, 1.0 + (1.0 - ease(fade)) * 0.06, white(fade));
+        }
+        p.rect_filled(r, 28.0, black(0.2));
+        // A textura começa acima do cartão para a sombra só aparecer do meio para baixo.
+        let uv = Rect::from_min_max(pos2(0.0, -0.45), pos2(1.0, 1.0));
+        p.add(RectShape::filled(r, 28, Color32::WHITE).with_texture(self.shade.id(), uv));
+
+        let status = self.session.as_ref().map(|s| (s.status(), s.hub.viewers()));
+        if let Some((st, _)) = &status {
+            if st.link.is_some() && self.link_since.is_none() {
+                self.link_since = Some(Instant::now());
+            }
+        }
+
+        // Em cima, só no ar: os números.
+        let y = r.min.y + pad;
+        if let Some((st, viewers)) = &status {
+            let on_air = st.link.is_some();
+            let mut right = r.max.x - pad;
+            let mut put = |text: String, dot: Option<Color32>| {
+                let w = p.layout_no_wrap(text.clone(), bold(13.0), INK).size().x + 28.0 + if dot.is_some() { 15.0 } else { 0.0 };
+                right -= w;
+                tag(&p, pos2(right, y + 2.0), &text, dot);
+                right -= 8.0;
+            };
+            if on_air && *viewers > 0 && r.width() > 760.0 {
+                put(format!("{:.0} fps · {:.1} Mbps · {}", st.fps, st.mbps, st.encoder), None);
+            }
+            if on_air {
+                put(if *viewers == 1 { "1 assistindo".into() } else { format!("{viewers} assistindo") }, None);
+                put("AO VIVO".into(), Some(LIVE));
+            }
+        }
+
+        // Embaixo: título, qualidade e ação principal.
+        let ready = self.source.is_some() && self.device.is_some();
+        let by = r.max.y - 60.0;
+        let title = match &self.source {
+            Some(s) => s.title.clone(),
+            None => "Escolha um aplicativo".into(),
+        };
+        let size = (r.width() / 22.0).clamp(24.0, 38.0);
+        let g = fit(&p, &title, head(size), INK, r.width() - pad * 2.0, 2);
+        p.galley(pos2(r.min.x + pad, by - 18.0 - g.size().y), g, INK);
+
+        match &status {
+            None => {
+                let b = Pill { text: "Transmitir", icon: Some(Icon::Play), on: true, h: 46.0, font: 15.5 };
+                let w = pill_width(&p, &b);
+                let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "transmitir", b, ready);
+                if resp.clicked() && ready {
+                    self.start();
+                }
+                // Só avisa sobre o som quando a transmissão ficaria muda.
+                let note = match &self.source {
+                    Some(s) if crate::procs::is_discord(&s.detail) => "Sem som: o Discord nunca é gravado",
+                    Some(s) if crate::procs::has_discord_tab(s.pid) => "Sem som: há um Discord aberto nele",
+                    Some(_) => "",
+                    None => "Clique em uma janela aqui embaixo",
+                };
+                let mut x = r.min.x + pad;
+                if !note.is_empty() {
+                    x = tag(&p, pos2(x, by + 5.0), note, None).max.x + 8.0;
+                }
+                if x + 130.0 < r.max.x - pad - w {
+                    tag(&p, pos2(x, by + 5.0), &self.quality_name(), None);
+                }
+            }
+            Some((st, _)) => {
+                let stop = Pill { text: "Parar", icon: Some(Icon::Stop), on: false, h: 46.0, font: 15.0 };
+                let w = pill_width(&p, &stop);
+                let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "parar", stop, true);
+                if resp.clicked() {
+                    self.stop();
+                    return;
+                }
+                self.link_box(ui, &p, Rect::from_min_max(pos2(r.min.x + pad, by - 2.0), pos2(r.max.x - pad - w - 10.0, by + 44.0)), st);
+            }
+        }
+    }
+
+    fn link_box(&mut self, ui: &Ui, p: &Painter, area: Rect, st: &engine::Status) {
+        let Some(link) = &st.link else {
+            // Quadradinhos de progresso enquanto o link é criado e testado.
+            let t = self.born.elapsed().as_secs_f32();
+            let r = Rect::from_min_size(area.min, vec2(area.width().min(300.0), area.height()));
+            p.rect(r, 23.0, Color32::from_rgb(20, 20, 22), Stroke::new(1.0, white(0.1)), StrokeKind::Inside);
+            if st.error.is_none() {
+                for i in 0..4 {
+                    let a = ((t * 5.0 - i as f32 * 0.7).sin() * 0.5 + 0.5).powi(2);
+                    let q = Rect::from_min_size(pos2(r.min.x + 20.0 + i as f32 * 12.0, r.center().y - 4.0), vec2(8.0, 8.0));
+                    p.rect_filled(q, 2.0, white(0.2 + 0.8 * a));
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(33));
+            }
+            let text = if st.error.is_some() { "Sem link" } else { st.step.as_str() };
+            let dx = if st.error.is_some() { 20.0 } else { 80.0 };
+            p.text(pos2(r.min.x + dx, r.center().y), Align2::LEFT_CENTER, text, bold(14.5), INK);
+            return;
+        };
+        let k = ease(self.link_since.map_or(1.0, |t| t.elapsed().as_secs_f32()) / 0.4);
+        if k < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let copied = self.copied.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+        let b = Pill {
+            text: if copied { "Copiado" } else { "Copiar link" },
+            icon: Some(if copied { Icon::Check } else { Icon::Copy }),
+            on: true,
+            h: 38.0,
+            font: 14.0,
+        };
+        let bw = pill_width(p, &b);
+        let shown = link.trim_start_matches("https://");
+        let tw = p.layout_no_wrap(shown.into(), bold(16.0), INK).size().x;
+        let r = Rect::from_min_size(area.min, vec2((tw + bw + 44.0).min(area.width()) * (0.7 + 0.3 * k), area.height()));
+        p.rect(r, 23.0, Color32::from_rgb(20, 20, 22), Stroke::new(1.0, white(0.14)), StrokeKind::Inside);
+        label(p, pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, shown, bold(16.0), white(k), r.width() - bw - 40.0);
+        let (resp, _) = pill(ui, p, pos2(r.max.x - bw - 4.0, r.min.y + 4.0), "copiar", b, true);
+        if resp.clicked() {
+            let url = if link.starts_with("http") { link.clone() } else { format!("https://{link}") };
+            if copy(&url) {
+                self.copied = Some(Instant::now());
+            }
+        }
+        if copied {
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    /// Título da página; devolve a área da linha.
+    fn heading(&self, ui: &mut Ui, text: &str, info: &str) -> Rect {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+        let (a, dy) = self.enter(0);
+        let mut p = ui.painter().clone();
+        p.multiply_opacity(a);
+        let t = p.text(pos2(r.min.x + 4.0, r.center().y + dy + 4.0), Align2::LEFT_CENTER, text, head(20.0), INK);
+        p.text(pos2(t.max.x + 12.0, t.center().y + 1.0), Align2::LEFT_CENTER, info, body(13.5), DIM);
+        r
+    }
+
+    /// Grade responsiva: chama `cell(app, ui, retângulo, painter, índice)` para cada item.
+    fn grid(&mut self, ui: &mut Ui, n: usize, min_w: f32, height: impl Fn(f32) -> f32, mut cell: impl FnMut(&mut Self, &Ui, Rect, &Painter, usize)) {
+        let gap = 14.0;
+        let w = ui.available_width() - 6.0;
+        let cols = ((w + gap) / (min_w + gap)).floor().max(1.0) as usize;
+        let cw = (w - gap * (cols - 1) as f32) / cols as f32;
+        let h = height(cw);
+        for row in 0..n.div_ceil(cols) {
+            let (area, _) = ui.allocate_exact_size(vec2(w, h + gap), Sense::hover());
+            if !ui.is_rect_visible(area) {
+                continue;
+            }
+            for c in 0..cols.min(n - row * cols) {
+                let i = row * cols + c;
+                let (a, dy) = self.enter(i + 1);
+                let mut p = ui.painter().clone();
+                p.multiply_opacity(a);
+                let r = Rect::from_min_size(area.min + vec2(c as f32 * (cw + gap), dy + 2.0), vec2(cw, h));
+                cell(self, ui, r, &p, i);
+            }
+        }
+    }
+
+    /// "Tela inteira" ou "Aplicativo / jogo", na linha do título.
+    fn kind_switch(&mut self, ui: &Ui, row: Rect) {
+        let p = ui.painter().clone();
+        let kinds = [("Tela inteira", false), ("Aplicativo / jogo", true)];
+        let make = |text, on| Pill { text, icon: None, on, h: 36.0, font: 14.0 };
+        let total: f32 = kinds.iter().map(|k| pill_width(&p, &make(k.0, false)) + 8.0).sum();
+        // Posição fixa, depois do maior título: os botões não pulam ao trocar.
+        let mut x = row.min.x + 324.0_f32.min(row.width() - total);
+        for (i, (text, apps)) in kinds.into_iter().enumerate() {
+            let (resp, r) = pill(ui, &p, pos2(x, row.center().y - 14.0), ("tipo", i), make(text, self.apps == apps), true);
+            x = r.max.x + 8.0;
+            if resp.clicked() && self.apps != apps {
+                self.apps = apps;
+                self.page_since = Instant::now();
+                if !apps {
+                    if let Some(s) = self.screens.first().cloned() {
+                        self.pick(s);
+                    }
+                } else if self.session.is_none() {
+                    self.source = None;
+                }
+            }
+        }
+    }
+
+    fn sources(&mut self, ui: &mut Ui) {
+        let list = if self.apps { self.windows.clone() } else { self.screens.clone() };
+        let row = if self.apps {
+            let n = list.len();
+            self.heading(ui, "Janelas abertas", &if n == 1 { "1 janela".into() } else { format!("{n} janelas") })
+        } else {
+            self.heading(ui, if list.len() > 1 { "Suas telas" } else { "Sua tela" }, "")
+        };
+        self.kind_switch(ui, row);
+        if list.is_empty() {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
+            ui.painter().text(r.left_top() + vec2(4.0, 10.0), Align2::LEFT_TOP, "Abra um aplicativo ou jogo e ele aparece aqui.", body(15.0), DIM);
+        }
+        self.grid(ui, list.len(), 236.0, |w| w * 9.0 / 16.0 + 56.0, |app, ui, r, p, i| {
+            let s = &list[i];
+            let on = app.source.as_ref().is_some_and(|c| c.target == s.target);
+            let t = touch(ui, r, ("fonte", s.target), &s.title, on);
+            let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("sel", s.target)), on, 0.22));
+            let img = Rect::from_min_size(r.min, vec2(r.width(), r.width() * 9.0 / 16.0));
+            let img = img.shrink(t.press * 3.0).translate(vec2(0.0, -2.0 * t.hover));
+            p.rect_filled(img, 16.0, Color32::from_rgb(17, 17, 18));
+            let has = app.textures.get(&s.target);
+            let shown = ui.ctx().animate_bool_with_time(Id::unique(("foto", s.target)), has.is_some(), 0.35);
+            if let Some(tex) = has {
+                let light = 0.86 + 0.14 * t.hover.max(sel);
+                let tint = Color32::WHITE.linear_multiply(shown);
+                picture(p, img, 16, tex, 1.0 + 0.05 * t.hover, mix(Color32::TRANSPARENT, tint, light));
+            }
+            if s.minimized {
+                p.text(img.center(), Align2::CENTER_CENTER, "Minimizada", bold(13.5), DIM);
+            }
+            let edge = mix(white(0.07 + 0.12 * t.hover), Color32::WHITE, sel);
+            p.rect_stroke(img, 16.0, Stroke::new(1.0 + 1.2 * sel, edge), StrokeKind::Inside);
+            if sel > 0.0 {
+                let c = img.right_top() + vec2(-22.0, 22.0);
+                p.circle_filled(c, 12.0 * sel, Color32::WHITE);
+                paint_icon(p, c, Icon::Check, 12.0 * sel, BG);
+            }
+            focus_ring(p, &t, img, 16.0);
+            let y = r.min.y + r.width() * 9.0 / 16.0 + 18.0;
+            label(p, pos2(r.min.x + 4.0, y), Align2::LEFT_CENTER, &s.title, bold(14.5), mix(Color32::from_rgb(200, 200, 205), INK, t.hover.max(sel)), r.width() - 8.0);
+            label(p, pos2(r.min.x + 4.0, y + 19.0), Align2::LEFT_CENTER, &s.detail, body(12.5), DIM, r.width() - 8.0);
+            if t.r.clicked() {
+                app.pick(s.clone());
+            }
+        });
+        ui.add_space(16.0);
+    }
+
+    /// Caixa de escolha: branca quando marcada, como os filtros do site de referência.
+    fn choice(ui: &Ui, p: &Painter, r: Rect, id: impl std::hash::Hash + std::fmt::Debug + Copy, on: bool, title: &str, sub: &str, note: &str) -> Response {
+        let t = touch(ui, r, id, title, on);
+        let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("caixa", id)), on, 0.24));
+        let b = r.shrink(t.press * 3.0).translate(vec2(0.0, -2.0 * t.hover * (1.0 - t.press)));
+        let fill = mix(mix(Color32::from_rgb(17, 17, 18), Color32::from_rgb(30, 30, 32), t.hover), Color32::from_rgb(246, 246, 247), sel);
+        p.rect(b, 20.0, fill, Stroke::new(1.0, white(0.08 * (1.0 - sel))), StrokeKind::Inside);
+        focus_ring(p, &t, b, 20.0);
+        let (ink, dim) = (mix(INK, BG, sel), mix(DIM, Color32::from_rgb(84, 84, 90), sel));
+        let w = b.width() - 40.0;
+        let g = fit(p, title, head(if title.len() > 9 { 17.0 } else { 27.0 }), ink, w - 20.0, 2);
+        p.galley(b.min + vec2(20.0, 18.0), g, ink);
+        label(p, pos2(b.min.x + 20.0, b.max.y - 42.0), Align2::LEFT_CENTER, sub, bold(14.5), ink, w);
+        label(p, pos2(b.min.x + 20.0, b.max.y - 22.0), Align2::LEFT_CENTER, note, body(12.5), dim, w);
+        if sel > 0.0 {
+            let c = b.right_top() + vec2(-24.0, 24.0);
+            p.circle_filled(c, 11.0 * sel, BG);
+            paint_icon(p, c, Icon::Check, 11.0 * sel, Color32::WHITE);
+        }
+        t.r
+    }
+
+    fn qualities(&mut self, ui: &mut Ui) {
+        self.heading(ui, "Qualidade", "Pode mudar no meio da transmissão");
+        self.grid(ui, 4, 176.0, |_| 142.0, |app, ui, r, p, i| {
+            let (title, q) = match PRESETS.get(i) {
+                Some((n, q)) => (*n, *q),
+                None => {
+                    let (_, width, height) = RESOLUTIONS[app.custom_res];
+                    ("Custom", Quality { width, height, fps: app.custom_fps })
+                }
+            };
+            let sub = if i == 3 {
+                format!("{} · {} fps", RESOLUTIONS[app.custom_res].0, q.fps)
+            } else {
+                format!("{} fps", q.fps)
+            };
+            let note = format!("Usa {} Mbps de upload", (q.bitrate() as f32 / 1e6).round());
+            if Self::choice(ui, p, r, ("qualidade", i), app.preset == i, title, &sub, &note).clicked() {
+                app.preset = i;
+                app.apply();
+            }
+        });
+        let open = ease(ui.ctx().animate_bool_with_time(Id::unique("custom"), self.preset == 3, 0.25));
+        if open > 0.0 {
+            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 156.0 * open), Sense::hover());
+            let mut p = ui.painter_at(area);
+            p.multiply_opacity(open);
+            let r = Rect::from_min_size(area.min + vec2(0.0, 2.0), vec2(area.width(), 146.0));
+            p.rect(r, 20.0, Color32::from_rgb(13, 13, 14), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+            let mut x = r.min.x + 18.0;
+            for (i, (name, w, h)) in RESOLUTIONS.into_iter().enumerate() {
+                let b = Pill { text: name, icon: None, on: self.custom_res == i, h: 38.0, font: 14.0 };
+                let (resp, pr) = pill(ui, &p, pos2(x, r.min.y + 18.0), ("res", i), b, true);
+                x = pr.max.x + 8.0;
+                if resp.on_hover_text(format!("{w} × {h}")).clicked() {
+                    self.custom_res = i;
+                    self.apply();
+                }
+            }
+            self.fps_slider(ui, &p, Rect::from_min_max(pos2(r.min.x + 20.0, r.min.y + 78.0), pos2(r.max.x - 20.0, r.max.y - 18.0)));
+        }
+        ui.add_space(16.0);
+    }
+
+    fn fps_slider(&mut self, ui: &mut Ui, p: &Painter, r: Rect) {
+        let y = r.center().y;
+        p.text(pos2(r.min.x, y), Align2::LEFT_CENTER, "Quadros por segundo", bold(14.0), INK);
+        let field = Rect::from_center_size(pos2(r.max.x - 34.0, y), vec2(68.0, 38.0));
+        let track = Rect::from_min_max(pos2(r.min.x + 172.0, y - 14.0), pos2(field.min.x - 20.0, y + 14.0));
+        let before = self.custom_fps;
+        let id = Id::unique("fps");
+        let resp = ui.interact(track, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
+        resp.widget_info(|| WidgetInfo::slider(true, before as f64, "Quadros por segundo"));
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let k = ((pos.x - track.min.x) / track.width()).clamp(0.0, 1.0);
+            self.custom_fps = (1.0 + k * 119.0).round() as u32;
+        }
+        if resp.has_focus() {
+            let step = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
+            self.custom_fps = (self.custom_fps as i32 + step).clamp(1, 120) as u32;
+        }
+        let k = ui.ctx().animate_value_with_time(id.with("k"), (self.custom_fps - 1) as f32 / 119.0, 0.08);
+        let bar = |a: f32, b: f32| Rect::from_min_max(pos2(a, y - 2.5), pos2(b, y + 2.5));
+        let kx = track.min.x + k * track.width();
+        p.rect_filled(bar(track.min.x, track.max.x), 2.5, Color32::from_rgb(44, 44, 47));
+        p.rect_filled(bar(track.min.x, kx), 2.5, INK);
+        let grow = ui.ctx().animate_bool_with_time(id.with("g"), resp.hovered() || resp.dragged() || resp.has_focus(), 0.12);
+        p.circle_filled(pos2(kx, y), 8.0 + 2.0 * grow, Color32::WHITE);
+        let mut v = self.custom_fps;
+        let d = ui.put(field, DragValue::new(&mut v).range(1..=120).speed(0.3));
+        self.custom_fps = v.clamp(1, 120);
+        // Arrastando, só aplica ao soltar, para não reiniciar o codificador a cada passo.
+        let settled = !resp.dragged() && !d.dragged() && !d.has_focus();
+        if settled && self.wanted().is_some() && ui.ctx().data(|m| m.get_temp::<u32>(id)) != Some(self.custom_fps) {
+            ui.ctx().data_mut(|m| m.insert_temp(id, self.custom_fps));
+            self.apply();
+        }
+    }
+
+    fn devices(&mut self, ui: &mut Ui) {
+        self.heading(ui, "Quem faz o trabalho", "Pode mudar no meio da transmissão");
+        let gpus = self.gpus.clone();
+        self.grid(ui, gpus.len() + 1, 250.0, |_| 142.0, |app, ui, r, p, i| {
+            let (dev, title, sub, note) = match gpus.get(i) {
+                Some(g) => (
+                    Device::Gpu(g.luid),
+                    g.name.as_str(),
+                    if g.dedicated { "GPU dedicada" } else { "GPU integrada" },
+                    "Mais leve: usa o chip de vídeo da placa",
+                ),
+                None => (Device::Cpu, "Processador", "CPU", "Pesa mais. Use se a placa falhar"),
+            };
+            if Self::choice(ui, p, r, ("placa", i), app.device == Some(dev), title, sub, note).clicked() {
+                app.device = Some(dev);
+                app.apply();
+            }
+        });
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
+        let t = touch(ui, r, "cursor", "Mostrar o cursor do mouse", self.cursor);
+        let p = ui.painter();
+        p.rect(r, 20.0, mix(Color32::from_rgb(13, 13, 14), Color32::from_rgb(24, 24, 26), t.hover), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+        focus_ring(p, &t, r, 20.0);
+        p.text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, "Mostrar o cursor do mouse", bold(14.5), INK);
+        let k = ease(ui.ctx().animate_bool_with_time(Id::unique("cursor-on"), self.cursor, 0.18));
+        let sw = Rect::from_center_size(pos2(r.max.x - 44.0, r.center().y), vec2(46.0, 26.0));
+        p.rect_filled(sw, 13.0, mix(Color32::from_rgb(52, 52, 56), Color32::WHITE, k));
+        p.circle_filled(pos2(sw.min.x + 13.0 + 20.0 * k, sw.center().y), 9.5, mix(INK, BG, k));
+        if t.r.clicked() {
+            self.cursor = !self.cursor;
+            self.apply();
+        }
+        ui.add_space(16.0);
+    }
+
+    fn toasts(&mut self, ui: &Ui, full: Rect) {
+        let status = self.session.as_ref().map(|s| s.status());
+        if let Some(n) = status.as_ref().and_then(|s| s.notice.clone()) {
+            if self.toast.as_ref().is_none_or(|t| t.0 < n.0) && n.0.elapsed() < Duration::from_secs(6) {
+                self.toast = Some(n);
+            }
+        }
+        let error = self.error.clone().or_else(|| status.and_then(|s| s.error));
+        let (text, age, sticky) = match (&error, &self.toast) {
+            (Some(e), _) => (e.clone(), 1.0, true),
+            (None, Some((t, s))) => (s.clone(), t.elapsed().as_secs_f32(), false),
+            _ => return,
+        };
+        let life = 5.5;
+        if !sticky && age > life {
+            self.toast = None;
+            return;
+        }
+        let k = if sticky { 1.0 } else { ease(age / 0.25) * ease((life - age) / 0.3) };
+        let layer = LayerId::new(Order::Foreground, Id::unique("aviso"));
+        let mut p = ui.ctx().layer_painter(layer);
+        p.set_opacity(k);
+        let g = fit(&p, &text, bold(14.0), BG, 520.0, 3);
+        let size = g.size() + vec2(40.0, 24.0);
+        let r = Rect::from_center_size(pos2(full.center().x + 120.0, full.max.y - 26.0 - size.y / 2.0 + (1.0 - k) * 16.0), size);
+        p.rect_filled(r, 20.0, Color32::WHITE);
+        p.galley(r.min + vec2(20.0, 12.0), g, BG);
+        let wait = if !sticky && (age < 0.3 || age > life - 0.4) { 16 } else { 200 };
+        ui.ctx().request_repaint_after(Duration::from_millis(wait));
+    }
+}

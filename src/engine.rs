@@ -1,0 +1,615 @@
+//! O motor da transmissão: junta captura, codificação, som, servidor e link.
+use crate::capture::{self, Capturer, Source, Target};
+use crate::encoder::{Encoder, Packet, VideoConfig, AAC_CONFIG};
+use crate::gfx::{Gpu, Scaler};
+use crate::server::{self, Hub};
+use crate::tunnel::{self, Tunnel};
+use crate::{audio, mp4};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Threading::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Quality {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Quality {
+    /// Taxa de bits recomendada para H.264 ao vivo.
+    pub fn bitrate(&self) -> u32 {
+        let px = (self.width * self.height) as f64;
+        // 1080p60 ≈ 8 Mbps; cresce menos do que proporcionalmente.
+        let k = (px / 2_073_600.0).powf(0.8) * (self.fps as f64 / 60.0).powf(0.65);
+        (8_000_000.0 * k).clamp(1_000_000.0, 45_000_000.0) as u32
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Device {
+    Gpu((u32, i32)),
+    Cpu,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Wanted {
+    pub source: Source,
+    pub quality: Quality,
+    pub device: Device,
+    pub cursor: bool,
+}
+
+impl Source {
+    /// PID para gravar só o som do aplicativo; `None` = som do PC inteiro.
+    pub fn app_pid(&self) -> Option<u32> {
+        matches!(self.target, Target::Window(_)).then_some(self.pid)
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Status {
+    pub step: String,
+    pub link: Option<String>,
+    pub error: Option<String>,
+    pub notice: Option<(Instant, String)>,
+    pub fps: f32,
+    pub mbps: f32,
+    pub encoder: String,
+}
+
+pub struct Shared {
+    pub hub: Hub2,
+    pub clock: Instant,
+    pub stop: AtomicBool,
+    pub wanted: Mutex<Wanted>,
+    /// Aumenta a cada troca feita pelo usuário.
+    pub version: AtomicU64,
+    pub status: Mutex<Status>,
+    port: u16,
+}
+
+type Hub2 = Arc<Hub>;
+
+impl Shared {
+    pub fn notice(&self, text: impl Into<String>) {
+        self.status.lock().unwrap().notice = Some((Instant::now(), text.into()));
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+
+    /// Troca tela, qualidade ou processador sem interromper a transmissão nem mudar o link.
+    pub fn change(&self, w: Wanted) {
+        let mut cur = self.wanted.lock().unwrap();
+        if *cur != w {
+            *cur = w;
+            self.version.fetch_add(1, Relaxed);
+        }
+    }
+
+    pub fn finish(&self) {
+        self.stop.store(true, Relaxed);
+        self.hub.close();
+    }
+
+    pub fn local_url(&self) -> String {
+        format!("http://127.0.0.1:{}/{}", self.port, self.hub.code)
+    }
+}
+
+/// Começa uma transmissão nova, sempre com um código novo.
+pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, String> {
+    let hub = Arc::new(Hub::new(tunnel::new_code(), mp4::audio_init(&AAC_CONFIG)));
+    let port = server::start(hub.clone()).map_err(|e| format!("Não consegui abrir o servidor: {e}"))?;
+    let sh = Arc::new(Shared {
+        hub,
+        clock: Instant::now(),
+        stop: AtomicBool::new(false),
+        wanted: Mutex::new(wanted),
+        version: AtomicU64::new(1),
+        status: Mutex::new(Status {
+            step: "Preparando".into(),
+            ..Default::default()
+        }),
+        port,
+    });
+    let s = sh.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = video(&s) {
+            s.status.lock().unwrap().error = Some(format!("A captura de vídeo parou: {e}"));
+        }
+    });
+    let s = sh.clone();
+    std::thread::spawn(move || audio::run(s));
+    if public {
+        let s = sh.clone();
+        std::thread::spawn(move || link(&s));
+    } else {
+        sh.status.lock().unwrap().link = Some(sh.local_url());
+    }
+    Ok(sh)
+}
+
+/// O túnel abre junto com o programa e fica até fechar: um endereço novo leva uns 15
+/// segundos para funcionar, e assim a espera corre enquanto o usuário escolhe o que
+/// transmitir. Parado, ele não usa processador.
+static TUNNEL: Mutex<Option<Tunnel>> = Mutex::new(None);
+
+/// Garante um túnel aberto e conferido pela internet.
+fn open_tunnel(
+    slot: &mut Option<Tunnel>,
+    port: u16,
+    step: &dyn Fn(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if slot.as_mut().is_none_or(|t| !t.alive()) {
+        step("Criando o link");
+        *slot = None;
+        *slot = Some(Tunnel::open(port)?);
+    }
+    let tunnel = slot.as_mut().unwrap();
+    step(if tunnel.ready {
+        "Testando o link"
+    } else {
+        "Liberando o link"
+    });
+    let r = tunnel.verify(cancelled);
+    if r.is_err() && !cancelled() {
+        *slot = None;
+    }
+    r
+}
+
+/// Chamado quando o programa abre.
+pub fn prepare() {
+    std::thread::spawn(|| {
+        if let Ok(port) = server::port() {
+            let mut slot = TUNNEL.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = open_tunnel(&mut slot, port, &|_| {}, &|| false);
+        }
+    });
+}
+
+/// Confere se o link abre de verdade pela internet e só então mostra ao usuário.
+fn link(sh: &Shared) {
+    let step = |t: &str| sh.status.lock().unwrap().step = t.into();
+    let stopped = || sh.stop.load(Relaxed);
+    step("Liberando o link");
+    let mut slot = TUNNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = String::new();
+    for _ in 0..3 {
+        if stopped() {
+            return;
+        }
+        if let Err(e) = open_tunnel(&mut slot, sh.port, &step, &stopped) {
+            last = e;
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        let tunnel = slot.as_mut().unwrap();
+        let long = format!("{}/{}", tunnel.url, sh.hub.code);
+        let link = match tunnel::shorten(&long, &sh.hub.code) {
+            Ok(short) => short.unwrap_or(long),
+            Err(_) => {
+                sh.notice("O encurtador não respondeu, então desta vez o link é o completo.");
+                long
+            }
+        };
+        sh.status.lock().unwrap().link = Some(link);
+        while !stopped() {
+            if !tunnel.alive() {
+                sh.status.lock().unwrap().error =
+                    Some("O link caiu. Pare e comece de novo para gerar outro.".into());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        return;
+    }
+    if !stopped() {
+        sh.status.lock().unwrap().error = Some(format!("Não consegui criar o link: {last}"));
+    }
+}
+/// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
+struct Pacer(HANDLE);
+
+impl Pacer {
+    fn new() -> Self {
+        unsafe {
+            Self(
+                CreateWaitableTimerExW(
+                    None,
+                    None,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS.0,
+                )
+                .unwrap_or_default(),
+            )
+        }
+    }
+
+    fn sleep(&self, d: Duration) {
+        unsafe {
+            let due = -((d.as_nanos() / 100) as i64);
+            if self.0.is_invalid() || SetWaitableTimer(self.0, &due, 0, None, None, false).is_err() {
+                std::thread::sleep(d);
+            } else {
+                WaitForSingleObject(self.0, 200);
+            }
+        }
+    }
+}
+
+impl Drop for Pacer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Pede ao Windows o relógio de 1 ms e desliga a economia de energia deste processo. Sem
+/// isso, com um jogo cobrindo o BlayLive, o driver da placa cai pela metade dos quadros.
+struct FullSpeed;
+
+impl FullSpeed {
+    fn throttle(off: bool) {
+        let what = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: if off { what } else { 0 },
+            StateMask: 0,
+        };
+        unsafe {
+            let _ = SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                &state as *const _ as *const _,
+                std::mem::size_of_val(&state) as u32,
+            );
+        }
+    }
+
+    fn new() -> Self {
+        Self::throttle(true);
+        unsafe { windows::Win32::Media::timeBeginPeriod(1) };
+        Self
+    }
+}
+
+impl Drop for FullSpeed {
+    fn drop(&mut self) {
+        unsafe { windows::Win32::Media::timeEndPeriod(1) };
+        Self::throttle(false);
+    }
+}
+
+/// Tudo que depende da resolução e da placa escolhidas.
+struct Pipeline {
+    gpu: Gpu,
+    enc: Encoder,
+    scaler: Scaler,
+    ring: Vec<ID3D11Texture2D>,
+    fps: u32,
+    target_bitrate: u32,
+    device: Device,
+    quality: Quality,
+}
+
+const RING: usize = 8;
+
+impl Pipeline {
+    fn build(gpu: Option<Gpu>, w: &Wanted, sh: &Shared) -> Result<Self, String> {
+        let hw = match w.device {
+            Device::Gpu(l) => Some(l),
+            Device::Cpu => None,
+        };
+        let q = w.quality;
+        // Se a placa não aguentar o pedido, tenta 60 quadros e depois o processador.
+        let mut tries = vec![(hw, q.fps)];
+        if q.fps > 60 {
+            tries.push((hw, 60));
+        }
+        if hw.is_some() {
+            tries.push((None, q.fps.min(60)));
+        }
+        let gpu = match gpu {
+            Some(g) => g,
+            None => Gpu::new(hw).map_err(|e| e.to_string())?,
+        };
+        let mut last = String::new();
+        for (i, (hw, fps)) in tries.into_iter().enumerate() {
+            let quality = Quality { fps, ..q };
+            let cfg = VideoConfig {
+                width: q.width,
+                height: q.height,
+                fps,
+                bitrate: quality.bitrate(),
+            };
+            match Encoder::new(&gpu, hw, cfg) {
+                Ok(enc) => {
+                    if i > 0 {
+                        sh.notice(if hw.is_some() {
+                            format!("Sua placa não codifica {}p a {} fps; usando {fps} fps.", q.height, q.fps)
+                        } else {
+                            format!("Sua placa não codifica {}p; usando o processador.", q.height)
+                        });
+                    }
+                    sh.status.lock().unwrap().encoder =
+                        if hw.is_some() { "GPU" } else { "CPU" }.into();
+                    let mut ring = Vec::new();
+                    for _ in 0..RING {
+                        ring.push(
+                            gpu.texture(
+                                q.width,
+                                q.height,
+                                DXGI_FORMAT_NV12,
+                                D3D11_BIND_RENDER_TARGET.0 as u32,
+                                false,
+                            )
+                            .map_err(|e| e.to_string())?,
+                        );
+                    }
+                    return Ok(Self {
+                        scaler: Scaler::new(&gpu, q.width, q.height, true),
+                        enc,
+                        ring,
+                        fps,
+                        target_bitrate: cfg.bitrate,
+                        device: w.device,
+                        quality: q,
+                        gpu,
+                    });
+                }
+                Err(e) => last = e.to_string(),
+            }
+        }
+        Err(last)
+    }
+}
+
+fn video(sh: &Shared) -> Result<(), String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // O jogo sempre tem prioridade de GPU; aqui só garantimos o ritmo dos quadros.
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+    let _speed = FullSpeed::new();
+    let pacer = Pacer::new();
+    let mut seen = 0u64;
+    let mut wanted = sh.wanted.lock().unwrap().clone();
+    let mut pipe = Pipeline::build(None, &wanted, sh)?;
+    let mut cap: Option<Capturer> = None;
+    let mut full: Option<Capturer> = None; // monitor, para jogos em tela cheia exclusiva
+    let mut last_frame = Instant::now();
+    let mut warned_gone = false;
+    let (mut slot, mut has_image) = (0usize, false);
+
+    let mut packets: Vec<Packet> = Vec::new();
+    let mut held: Option<Packet> = None;
+    let mut sent_header: (Vec<u8>, Vec<u8>) = Default::default();
+    let mut seq = 0u32;
+    let mut next = sh.clock.elapsed();
+    let mut last_pts = 0u64;
+    let mut failures = 0u32;
+
+    let (mut stat_t, mut stat_n) = (Instant::now(), 0u32);
+    let mut bitrate = pipe.target_bitrate;
+    let mut calm = 0u32;
+
+    while !sh.stop.load(Relaxed) {
+        // 1. O usuário trocou alguma coisa?
+        let version = sh.version.load(Relaxed);
+        if version != seen {
+            seen = version;
+            let new = sh.wanted.lock().unwrap().clone();
+            let device = new.device != pipe.device;
+            if device || new.quality != pipe.quality {
+                let gpu = (!device).then(|| pipe.gpu.clone());
+                match Pipeline::build(gpu, &new, sh) {
+                    Ok(p) => {
+                        pipe = p;
+                        bitrate = pipe.target_bitrate;
+                        cap = None;
+                        full = None;
+                        has_image = false;
+                        held = None;
+                        sent_header = Default::default();
+                    }
+                    Err(e) => sh.notice(format!("Não deu para trocar a qualidade: {e}")),
+                }
+            }
+            if new.source.target != wanted.source.target || new.cursor != wanted.cursor {
+                cap = None;
+                full = None;
+            }
+            warned_gone = false;
+            wanted = new;
+        }
+
+        // 2. Captura. Enquanto a janela nova não aparece, o último quadro continua no ar.
+        let target = wanted.source.target;
+        if cap.is_none() {
+            if capture::alive(target) {
+                match Capturer::new(&pipe.gpu, target, wanted.cursor, pipe.fps) {
+                    Ok(c) => cap = Some(c),
+                    Err(e) if !warned_gone => {
+                        warned_gone = true;
+                        sh.notice(format!("Não consegui capturar essa janela ({e})."));
+                    }
+                    Err(_) => {}
+                }
+            }
+            last_frame = Instant::now();
+        }
+        if !warned_gone && !capture::alive(target) {
+            warned_gone = true;
+            sh.notice("A janela foi fechada. Escolha outra: o link continua o mesmo.");
+        }
+        let mut frame = cap.as_mut().and_then(|c| c.latest());
+        if frame.is_some() {
+            last_frame = Instant::now();
+            full = None;
+        } else if full.is_some() || last_frame.elapsed() > Duration::from_secs(1) {
+            // Jogo em tela cheia exclusiva não entrega quadros pela janela: pega do monitor
+            // dele, e só enquanto ele estiver na frente.
+            match capture::exclusive_fullscreen_monitor(target) {
+                Some(m) => {
+                    if full.is_none() {
+                        full = Capturer::new(&pipe.gpu, m, wanted.cursor, pipe.fps).ok();
+                    }
+                    frame = full.as_mut().and_then(|c| c.latest());
+                }
+                None => {
+                    full = None;
+                    last_frame = Instant::now();
+                }
+            }
+        }
+        if let Some(f) = frame {
+            let s = (slot + 1) % RING;
+            if pipe.scaler.convert(&f.texture, f.content, &pipe.ring[s]).is_ok() {
+                slot = s;
+                has_image = true;
+            }
+        }
+
+        // 3. Sem ninguém assistindo, não gasta nada codificando.
+        if sh.hub.viewers() == 0 {
+            held = None;
+            pacer.sleep(Duration::from_millis(40));
+            next = sh.clock.elapsed();
+            if stat_t.elapsed() > Duration::from_secs(1) {
+                stat_t = Instant::now();
+                stat_n = 0;
+                sh.hub.bytes.store(0, Relaxed);
+                let mut st = sh.status.lock().unwrap();
+                st.fps = 0.0;
+                st.mbps = 0.0;
+            }
+            continue;
+        }
+
+        // 4. Codifica.
+        let mut result = pipe.enc.drain(&mut packets);
+        if result.is_ok() && has_image && pipe.enc.ready() && pipe.enc.in_flight < 5 {
+            if sh.hub.need_key.swap(false, Relaxed) {
+                pipe.enc.force_key();
+            }
+            let pts = (next.as_micros() as u64).max(last_pts + 1000);
+            last_pts = pts;
+            result = pipe.enc.push(&pipe.ring[slot], pts);
+        }
+        if result.is_ok() {
+            result = pipe.enc.drain(&mut packets);
+        }
+
+        // 5. Espera a hora do próximo quadro, já despachando o que ficar pronto.
+        let period = Duration::from_nanos(1_000_000_000 / pipe.fps as u64);
+        next += period;
+        let now = sh.clock.elapsed();
+        if now > next + period {
+            next = now; // atrasou: pula quadros em vez de acumular
+        }
+        loop {
+            for p in packets.drain(..) {
+                stat_n += 1;
+                let header = (pipe.enc.sps.clone(), pipe.enc.pps.clone());
+                if p.key && header != sent_header && header.0.len() > 4 {
+                    let q = pipe.quality;
+                    sh.hub.set_video(
+                        format!(
+                            r#"{{"t":"cfg","codec":"{}","w":{},"h":{},"fps":{}}}"#,
+                            mp4::codec_string(&header.0),
+                            q.width,
+                            q.height,
+                            pipe.fps
+                        ),
+                        mp4::video_init(q.width, q.height, &header.0, &header.1),
+                    );
+                    sent_header = header;
+                }
+                if sent_header.0.is_empty() {
+                    continue;
+                }
+                // A duração de um quadro só é conhecida quando chega o seguinte.
+                if let Some(h) = held.replace(p) {
+                    let to = |us: u64| us * 9 / 100;
+                    let end = to(held.as_ref().unwrap().pts);
+                    let dur = end.saturating_sub(to(h.pts)).clamp(1, 90_000) as u32;
+                    seq += 1;
+                    sh.hub
+                        .send_video(mp4::fragment(seq, to(h.pts), &[(&h.data, dur, h.key)]), h.key);
+                }
+            }
+            let left = next.saturating_sub(sh.clock.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            if pipe.enc.in_flight > 0 && left > Duration::from_millis(4) {
+                pacer.sleep(Duration::from_millis(3));
+                if result.is_ok() {
+                    result = pipe.enc.drain(&mut packets);
+                }
+            } else {
+                pacer.sleep(left);
+            }
+        }
+
+        // 6. Driver reiniciado, placa removida etc.: recria tudo e segue no mesmo link.
+        if let Err(e) = result {
+            failures += 1;
+            if failures > 5 {
+                return Err(e.to_string());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            cap = None;
+            full = None;
+            has_image = false;
+            pipe = Pipeline::build(None, &wanted, sh)?;
+            held = None;
+            sent_header = Default::default();
+            continue;
+        }
+
+        // 7. Estatísticas e ajuste à internet de quem assiste.
+        let t = stat_t.elapsed().as_secs_f32();
+        if t >= 1.0 {
+            {
+                let mut st = sh.status.lock().unwrap();
+                st.fps = stat_n as f32 / t;
+                st.mbps = sh.hub.bytes.swap(0, Relaxed) as f32 * 8.0 / 1e6 / t;
+            }
+            if stat_n > 0 {
+                failures = 0;
+            }
+            stat_n = 0;
+            stat_t = Instant::now();
+            let drops = sh.hub.drops.swap(0, Relaxed) as usize;
+            // Só baixa a qualidade de todos se pelo menos metade estiver travando.
+            let new = if drops > 0 && drops * 2 >= sh.hub.viewers() {
+                calm = 0;
+                (bitrate as f32 * 0.75).max(pipe.target_bitrate as f32 * 0.25) as u32
+            } else {
+                calm += 1;
+                if calm % 10 == 0 {
+                    (bitrate as f32 * 1.12).min(pipe.target_bitrate as f32) as u32
+                } else {
+                    bitrate
+                }
+            };
+            if new != bitrate {
+                bitrate = new;
+                pipe.enc.set_bitrate(bitrate);
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,4 @@
+target/
+/BlayLive.exe
+# 56 MB, baixado do site oficial (veja "Compilar" no README)
+/assets/cloudflared.exe
