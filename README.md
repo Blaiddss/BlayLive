@@ -8,14 +8,32 @@
 
 ![Tela do BlayLive](docs/tela.png)
 
+<sub>Imagem ilustrativa. Minecraft é marca da Microsoft; o BlayLive não tem ligação com ela.</sub>
+
 ## Como usar
 
 1. Baixe e abra o `BlayLive.exe`. É um arquivo só: não instala nada nem pede conta.
 2. Escolha **Tela inteira** ou **Aplicativo / jogo**.
 3. Clique em **Transmitir**, copie o link e mande para quem vai assistir.
 
-O Windows pode mostrar "O Windows protegeu o computador", porque o programa não tem assinatura digital. Para abrir: **Mais informações → Executar assim mesmo**. Para conferir se o arquivo é o original, compare o SHA-256 dele com o da página do release.
+## O aviso azul do Windows
 
+Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador". Isso acontece com programas novos e sem certificado pago. Para abrir: **Mais informações → Executar assim mesmo**.
+
+Você não precisa confiar só na nossa palavra. A partir da versão 1.0.1, o `BlayLive.exe` é compilado pelo próprio GitHub, a partir do código desta página, e recebe um selo de origem. Para conferir com o [GitHub CLI](https://cli.github.com):
+
+```powershell
+gh attestation verify BlayLive.exe --repo Blaiddss/BlayLive
+```
+
+Baixe sempre por esta página.
+
+## Privacidade e remoção
+
+- O BlayLive não tem conta, anúncios nem coleta de dados de uso.
+- Só o que você escolhe é transmitido, e só enquanto a transmissão está no ar. O vídeo passa pela rede da Cloudflare até quem abriu o link.
+- O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
+- Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`.
 ## O que ele faz
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.

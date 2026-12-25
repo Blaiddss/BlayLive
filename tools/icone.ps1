@@ -1,11 +1,40 @@
 # Logos do BlayLive. Tudo (ícone do .exe, da janela, da barra lateral e do player) sai daqui.
 #   -Logo 1..5   escolhe a logo e gera os arquivos em assets\ (depois rode .\build.ps1)
 #   -Mostra x.png  desenha as cinco lado a lado
-#   -Exe caminho   grava o ícone dentro de um .exe (o build.ps1 já faz isso)
+#   -Exe caminho   grava ícone, versão e manifesto em um .exe (o build.ps1 já faz isso)
 param([int]$Logo, [string]$Mostra, [string]$Exe)
 $assets = Join-Path $PSScriptRoot "..\assets"
 $ico = Join-Path $assets "blaylive.ico"
 
+# Bloco do formato VERSIONINFO: cabeçalho, nome, valor e filhos, alinhados em 4 bytes.
+function Get-VersionBlock([string]$key, [byte[]]$value, [int]$valueLen, [int]$text, $children) {
+    $o = [Collections.Generic.List[byte]]::new([byte[]]::new(6))
+    $o.AddRange([Text.Encoding]::Unicode.GetBytes("$key`0"))
+    foreach ($part in @(, $value) + @($children)) {
+        if (-not $part) { continue }
+        while ($o.Count % 4) { $o.Add(0) }
+        $o.AddRange([byte[]]$part)
+    }
+    $r = $o.ToArray()
+    [BitConverter]::GetBytes([uint16]$r.Length).CopyTo($r, 0)
+    [BitConverter]::GetBytes([uint16]$valueLen).CopyTo($r, 2)
+    [BitConverter]::GetBytes([uint16]$text).CopyTo($r, 4)
+    , $r
+}
+
+function Get-VersionInfo($ver, $strings) {
+    $n = [uint32]($ver[0] * 65536 + $ver[1]), [uint32]($ver[2] * 65536)
+    $fixed = [byte[]](@([uint32]4277077181, [uint32]65536, $n[0], $n[1], $n[0], $n[1], [uint32]63, [uint32]0, [uint32]262148, [uint32]1, [uint32]0, [uint32]0, [uint32]0) |
+        ForEach-Object { [BitConverter]::GetBytes([uint32]$_) })
+    $items = @(foreach ($k in $strings.Keys) {
+        , (Get-VersionBlock $k ([Text.Encoding]::Unicode.GetBytes("$($strings[$k])`0")) ($strings[$k].Length + 1) 1 @())
+    })
+    $table = Get-VersionBlock '041604B0' $null 0 1 $items      # português do Brasil, Unicode
+    $sfi = Get-VersionBlock 'StringFileInfo' $null 0 1 @(, $table)
+    $lang = Get-VersionBlock 'Translation' ([byte[]](0x16, 0x04, 0xB0, 0x04)) 4 0 @()
+    $vfi = Get-VersionBlock 'VarFileInfo' $null 0 1 @(, $lang)
+    , (Get-VersionBlock 'VS_VERSION_INFO' $fixed 52 0 @($sfi, $vfi))
+}
 # Polígono com cantos redondos, como caminho SVG.
 function Get-Round($pts, $r) {
     $n = $pts.Count; $s = ''
@@ -156,5 +185,24 @@ if ($Exe) {
     }
     $gd = $group.ToArray()
     $ok = $ok -and [Win.Res]::UpdateResourceW($h, [IntPtr]14, [IntPtr]1, 0, $gd, $gd.Length)
+    # Identificação do programa (Propriedades > Detalhes) e manifesto.
+    $v = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\Cargo.toml")), '(?m)^version = "(\d+)\.(\d+)\.(\d+)"')
+    $ver = 1..3 | ForEach-Object { [uint16]$v.Groups[$_].Value }
+    $info = Get-VersionInfo $ver ([ordered]@{
+        CompanyName = 'Blaiddss'; FileDescription = 'BlayLive'; FileVersion = "$($ver -join '.').0"; InternalName = 'BlayLive'
+        LegalCopyright = 'Copyright (c) 2026 BlayLive. Licença MIT.'; OriginalFilename = 'BlayLive.exe'
+        ProductName = 'BlayLive'; ProductVersion = "$($ver -join '.').0"; Comments = 'https://github.com/Blaiddss/BlayLive'
+    })
+    $ok = $ok -and [Win.Res]::UpdateResourceW($h, [IntPtr]16, [IntPtr]1, 0, $info, $info.Length)
+    $man = [Text.Encoding]::UTF8.GetBytes(@"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Blaiddss.BlayLive" version="$($ver -join '.').0" processorArchitecture="amd64"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness></windowsSettings></application>
+</assembly>
+"@)
+    $ok = $ok -and [Win.Res]::UpdateResourceW($h, [IntPtr]24, [IntPtr]1, 0, $man, $man.Length)
     if (-not [Win.Res]::EndUpdateResourceW($h, -not $ok) -or -not $ok) { throw "falha ao gravar o ícone" }
 }

@@ -1,0 +1,54 @@
+# Compila o BlayLive.exe a partir deste código, testa, põe o selo de origem e deixa um release em rascunho.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Conferir a versão
+        run: |
+          $v = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+?)"').Groups[1].Value
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "a tag $env:GITHUB_REF_NAME não bate com a versão $v" }
+
+      - name: Rust
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          rustup default 1.100.1-x86_64-pc-windows-gnu
+
+      - name: cloudflared oficial
+        run: |
+          Invoke-WebRequest https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe -OutFile assets\cloudflared.exe
+          if ((Get-FileHash assets\cloudflared.exe).Hash -ne '6957105ACAF646BD45A85F651057BDE93738A7124DC41D6324F8ABFE530A7264') { throw 'cloudflared diferente do esperado' }
+
+      - name: Testar
+        run: .\build.ps1 test
+
+      - name: Compilar
+        run: .\build.ps1 release
+
+      - name: Selo de origem
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: BlayLive.exe
+
+      - name: Release em rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = (Get-FileHash BlayLive.exe).Hash.ToLower()
+          gh release create $env:GITHUB_REF_NAME BlayLive.exe --draft --title "BlayLive $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes "SHA-256: ``$h``"
+          exit $LASTEXITCODE
