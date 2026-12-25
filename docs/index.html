@@ -80,7 +80,7 @@ b{font-weight:660;color:var(--ink)}
 footer{display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:clamp(64px,9vw,110px);padding:26px 0 44px;border-top:1px solid var(--line);font-size:15px;color:var(--dim)}
 footer span:last-child{flex-basis:100%}
 @media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.btn{width:100%;justify-content:center}.shot{border-radius:12px}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
 </style>
 </head>
 <body>
@@ -166,10 +166,10 @@ const THEMES=[['Preto','Black',[1,1,1],'#101010'],['Vermelho','Red',[1.45,.16,.2
 // Vidro de cada tema (as mesmas cores do programa): brilho e as duas cores dos botões principais.
 const GLASS=[['#d6d9e2','#4b4d57','#666974'],['#ff8087','#a01018','#cf2a34'],['#86a4ff','#1b36b4','#3d62e6'],['#d39bff','#6a24b8','#9a4ade'],['#8be6a4','#17672f','#22703c']];
 let theme=0,tint=[1,1,1];
-const dots=THEMES.map((t,i)=>{const b=document.createElement('button');b.innerHTML='<i style="--c:'+t[3]+'"></i>';b.onclick=()=>{theme=i;name();['--a','--b','--c2'].forEach((v,k)=>root.style.setProperty(v,GLASS[i][k]));if(calm){tint=THEMES[i][2];draw(6)}};document.getElementById('dots').append(b);return b});
+const dots=THEMES.map((t,i)=>{const b=document.createElement('button');b.innerHTML='<i style="--c:'+t[3]+'"></i>';b.onclick=()=>{theme=i;name();['--a','--b','--c2'].forEach((v,k)=>root.style.setProperty(v,GLASS[i][k]));};document.getElementById('dots').append(b);return b});
 function name(){dots.forEach((b,i)=>{b.setAttribute('aria-pressed',i===theme);b.setAttribute('aria-label',b.title=THEMES[i][root.lang==='en'?1:0])})}
 // luz2 fica atrás do print, que tem o fundo recortado: o tema vale para os dois.
-const [g,g2]=['luz','luz2'].map(i=>document.getElementById(i).getContext('2d')),img=g.createImageData(30,22),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const [g,g2]=['luz','luz2'].map(i=>document.getElementById(i).getContext('2d')),img=g.createImageData(30,22);
 function draw(t){
   const {sin,cos,exp}=Math,blob=(x,y,cx,cy,rx,ry)=>exp(-(((x-cx)/rx)**2)-((y-cy)/ry)**2);
   for(let j=0;j<22;j++)for(let i=0;i<30;i++){
@@ -179,7 +179,7 @@ function draw(t){
 // O print tem tamanho fixo por dentro e encolhe para caber.
 const prog=document.getElementById('prog'),shot=prog.parentElement;new ResizeObserver(()=>prog.style.transform='scale('+shot.clientWidth/1475+')').observe(shot);
 speak(root.lang);draw(6);
-if(!calm)setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.3);draw(6+performance.now()/1000*3)},60);
+setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.3);draw(6+performance.now()/1000*3)},60);
 </script>
 </body>
 </html>
