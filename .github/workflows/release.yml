@@ -50,5 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $h = (Get-FileHash BlayLive.exe).Hash.ToLower()
-          gh release create $env:GITHUB_REF_NAME BlayLive.exe --draft --title "BlayLive $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes "SHA-256: ``$h``"
+          # O botão "Atualizar" do programa confere o arquivo por aqui.
+          "$h  BlayLive.exe" | Set-Content -NoNewline BlayLive.exe.sha256
+          gh release create $env:GITHUB_REF_NAME BlayLive.exe BlayLive.exe.sha256 --draft --title "BlayLive $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes "SHA-256: ``$h``"
           exit $LASTEXITCODE

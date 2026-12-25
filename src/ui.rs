@@ -2,7 +2,7 @@
 //! parado, o programa quase não usa CPU nem GPU.
 use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
-use crate::{encoder, gfx};
+use crate::{encoder, gfx, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
@@ -99,6 +99,8 @@ pub struct App {
     cursor: bool,
     session: Option<Arc<Shared>>,
     error: Option<String>,
+    /// Motivo de uma atualização que falhou.
+    update_error: Arc<Mutex<Option<String>>>,
     toast: Option<(Instant, String)>,
     copied: Option<Instant>,
     link_since: Option<Instant>,
@@ -234,6 +236,8 @@ impl App {
         });
         dark_title_bar(cc);
         engine::prepare();
+        let c = cc.egui_ctx.clone();
+        update::watch(move || c.request_repaint());
 
         let lists = Arc::new(Mutex::new(Lists::default()));
         let active = Arc::new(AtomicBool::new(true));
@@ -265,7 +269,10 @@ impl App {
             cursor: true,
             session: None,
             error: None,
-            toast: None,
+            update_error: Default::default(),
+            toast: std::env::args()
+                .any(|a| a == update::UPDATED)
+                .then(|| (Instant::now() + Duration::from_millis(1300), format!("Pronto! Você está na versão {}.", update::VERSION))),
             copied: None,
             link_since: None,
         };
@@ -517,6 +524,7 @@ enum Icon {
     Stop,
     Copy,
     Check,
+    Down,
 }
 
 fn paint_icon(p: &Painter, c: Pos2, icon: Icon, s: f32, color: Color32) {
@@ -565,6 +573,11 @@ fn paint_icon(p: &Painter, c: Pos2, icon: Icon, s: f32, color: Color32) {
                     .collect(),
                 st,
             ));
+        }
+        Icon::Down => {
+            line([0.0, -0.42], [0.0, 0.2]);
+            p.add(Shape::line([[-0.26, -0.06], [0.0, 0.2], [0.26, -0.06]].iter().map(|v| c + vec2(v[0], v[1]) * s).collect(), st));
+            line([-0.36, 0.42], [0.36, 0.42]);
         }
         Icon::Check => {
             p.add(Shape::line(
@@ -846,6 +859,47 @@ impl App {
         if t.r.clicked() {
             self.main_action(ready);
         }
+        self.update_button(ui, &p, Rect::from_min_max(pos2(card.min.x, card.min.y - 60.0), pos2(card.max.x, card.min.y - 10.0)));
+    }
+
+    /// Só aparece quando há versão nova no GitHub.
+    fn update_button(&mut self, ui: &Ui, p: &Painter, r: Rect) {
+        if let Some(e) = self.update_error.lock().unwrap().take() {
+            self.toast = Some((Instant::now(), e));
+        }
+        let (text, done, version) = match update::state() {
+            update::State::Current => return,
+            update::State::Replaced => {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                return;
+            }
+            update::State::Available(v) => (format!("Atualizar para {v}"), None, v),
+            update::State::Downloading(v, k) => (format!("Baixando… {:.0}%", k * 100.0), Some(k), v),
+        };
+        let t = touch(ui, r, "atualizar", &text, false);
+        let t_in = ease(ui.ctx().animate_bool_with_time(Id::unique("atualizar-surge"), true, 0.4));
+        let mut p = p.clone();
+        p.multiply_opacity(t_in);
+        let fill = mix(Color32::from_rgb(244, 244, 245), Color32::from_rgb(220, 220, 224), t.hover);
+        let (fill, ink) = if done.is_some() { (Color32::from_rgb(34, 34, 36), INK) } else { (fill, BG) };
+        p.rect(r, 18.0, fill, Stroke::new(1.0, white(0.09)), StrokeKind::Inside);
+        if let Some(k) = done {
+            let k = ui.ctx().animate_value_with_time(Id::unique("baixando"), k, 0.15);
+            let bar = Rect::from_min_max(pos2(r.min.x + 18.0, r.max.y - 9.0), pos2(r.max.x - 18.0, r.max.y - 6.0));
+            p.rect_filled(bar, 1.5, white(0.14));
+            p.rect_filled(Rect::from_min_max(bar.min, pos2(bar.min.x + bar.width() * k, bar.max.y)), 1.5, INK);
+        }
+        focus_ring(&p, &t, r, 18.0);
+        paint_icon(&p, pos2(r.min.x + 28.0, r.center().y), Icon::Down, 15.0, ink);
+        p.text(pos2(r.min.x + 48.0, r.center().y), Align2::LEFT_CENTER, &text, bold(14.5), ink);
+        if t.r.clicked() && done.is_none() {
+            if self.session.is_some() {
+                self.toast = Some((Instant::now(), "Pare a transmissão para atualizar: o programa precisa reabrir.".into()));
+                return;
+            }
+            let (ctx, slot) = (ui.ctx().clone(), self.update_error.clone());
+            update::install(version, move || ctx.request_repaint(), move |e| *slot.lock().unwrap() = Some(e));
+        }
     }
 
     fn main_action(&mut self, ready: bool) {
@@ -949,7 +1003,6 @@ impl App {
                 // Só avisa sobre o som quando a transmissão ficaria muda.
                 let note = match &self.source {
                     Some(s) if crate::procs::is_discord(&s.detail) => "Sem som: o Discord nunca é gravado",
-                    Some(s) if crate::procs::has_discord_tab(s.pid) => "Sem som: há um Discord aberto nele",
                     Some(_) => "",
                     None => "Clique em uma janela aqui embaixo",
                 };

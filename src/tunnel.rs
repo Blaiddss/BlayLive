@@ -23,7 +23,8 @@ pub struct Tunnel {
 
 unsafe impl Send for Tunnel {}
 
-fn agent(timeout: u64) -> ureq::Agent {
+/// Acesso à internet com os certificados do Windows.
+pub fn agent_builder(timeout: u64) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout)))
@@ -33,8 +34,10 @@ fn agent(timeout: u64) -> ureq::Agent {
                 .root_certs(RootCerts::PlatformVerifier)
                 .build(),
         )
-        .build()
-        .into()
+}
+
+fn agent(timeout: u64) -> ureq::Agent {
+    agent_builder(timeout).build().into()
 }
 
 fn get(url: &str, accept: &str, timeout: u64) -> Result<String, String> {

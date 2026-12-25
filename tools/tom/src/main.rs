@@ -1,11 +1,15 @@
-//! Toca um tom baixinho: `tom <hz> <segundos>`. Usado no teste de separação de som.
+//! Toca um tom baixinho: `tom <hz> <segundos> [outro.exe <hz>]` (abre o outro junto). Usado no teste de separação de som.
 #[link(name = "winmm", kind = "raw-dylib")]
 extern "system" {
     fn PlaySoundW(sound: *const u8, module: *const u8, flags: u32) -> i32;
 }
 
 fn main() {
-    let a: Vec<f32> = std::env::args().skip(1).map(|x| x.parse().unwrap()).collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<f32> = args[..2].iter().map(|x| x.parse().unwrap()).collect();
+    if let [_, secs, exe, hz] = &args[..] {
+        std::process::Command::new(exe).args([hz, secs]).spawn().unwrap();
+    }
     let n = (48_000.0 * a[1]) as u32;
     let mut w = Vec::new();
     w.extend(b"RIFF");

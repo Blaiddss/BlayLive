@@ -11,6 +11,7 @@ mod procs;
 mod server;
 mod tunnel;
 mod ui;
+mod update;
 
 use engine::{Device, Quality, Wanted};
 use std::time::Duration;

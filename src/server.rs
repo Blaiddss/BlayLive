@@ -1,10 +1,10 @@
 //! Servidor local: entrega o player e distribui o vídeo por WebSocket.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
 
@@ -16,10 +16,44 @@ static PLAYER: LazyLock<String> = LazyLock::new(|| {
 const NOT_FOUND: &str = include_str!("../web/offline.html");
 const MAX_CONNECTIONS: usize = 256;
 
+/// Quanto vídeo pode estar a caminho de um espectador (em 1/90000 s). Passou disso, a internet
+/// dele não acompanha: pula para o agora em vez de assistir cada vez mais atrasado.
+const MAX_LAG: u64 = 90_000 * 6 / 10;
+/// O mesmo limite, contado em mensagens ainda na fila deste PC.
+const MAX_QUEUE: usize = 45;
+
+/// O que a conexão conta de volta para quem envia.
+struct Feedback {
+    queued: AtomicUsize,
+    /// Instante do último quadro que chegou ao espectador (`u64::MAX` = ainda não disse).
+    acked: AtomicU64,
+    gone: AtomicBool,
+}
+
 struct Client {
     tx: SyncSender<Message>,
-    /// Só começa (ou volta) a receber a partir de um quadro completo.
+    back: Arc<Feedback>,
+    /// Já recebeu o primeiro quadro completo.
+    started: bool,
+    /// Só começa (ou volta) a receber vídeo a partir de um quadro completo.
     waiting: bool,
+    /// Já pediu esse quadro completo.
+    asked: bool,
+    sent: u64,
+}
+
+impl Client {
+    fn queued(&self) -> usize {
+        self.back.queued.load(Relaxed)
+    }
+
+    /// Vídeo enviado que ainda não chegou lá.
+    fn lag(&self) -> u64 {
+        match self.back.acked.load(Relaxed) {
+            u64::MAX => 0,
+            t => self.sent.saturating_sub(t),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -79,39 +113,69 @@ impl Hub {
                 cl.tx = sync_channel(0).0;
             }
             cl.waiting = true;
+            cl.asked = false;
+            cl.sent = 0;
         }
         st.config = Some(c);
         st.video = Some(v);
         self.need_key.store(true, Relaxed);
     }
 
-    pub fn send_video(&self, frag: Vec<u8>, key: bool) {
-        self.send(tagged(3, frag), Some(key));
+    /// `time` = instante do quadro, em 1/90000 s.
+    pub fn send_video(&self, frag: Vec<u8>, key: bool, time: u64) {
+        self.send(tagged(3, frag), Some((key, time)));
     }
 
     pub fn send_audio(&self, frag: Vec<u8>) {
         self.send(tagged(4, frag), None);
     }
 
-    fn send(&self, msg: Message, key: Option<bool>) {
+    fn send(&self, msg: Message, video: Option<(bool, u64)>) {
         let mut st = self.state.lock().unwrap();
         let before = st.clients.len();
         st.clients.retain_mut(|c| {
-            if c.waiting {
-                if key != Some(true) {
-                    return true;
-                }
-                c.waiting = false;
+            if c.back.gone.load(Relaxed) {
+                return false;
             }
+            let full = c.queued() > MAX_QUEUE;
+            match video {
+                None if !c.started || full => return true,
+                None => {}
+                Some((key, time)) => {
+                    if !c.waiting && (full || c.lag() > MAX_LAG) {
+                        c.waiting = true;
+                        c.asked = false;
+                        self.drops.fetch_add(1, Relaxed);
+                    }
+                    if c.waiting {
+                        // Espera o que estava a caminho chegar e recomeça de um quadro completo.
+                        if c.queued() > 4 || c.lag() > 0 {
+                            c.asked = false;
+                            return true;
+                        }
+                        if !key {
+                            if !c.asked {
+                                c.asked = true;
+                                self.need_key.store(true, Relaxed);
+                            }
+                            return true;
+                        }
+                        c.waiting = false;
+                        c.started = true;
+                    }
+                    c.sent = time;
+                }
+            }
+            c.back.queued.fetch_add(1, Relaxed);
             match c.tx.try_send(msg.clone()) {
                 Ok(()) => {
                     self.bytes.fetch_add(msg.len(), Relaxed);
                     true
                 }
                 Err(TrySendError::Full(_)) => {
+                    c.back.queued.fetch_sub(1, Relaxed);
                     c.waiting = true;
-                    self.drops.fetch_add(1, Relaxed);
-                    self.need_key.store(true, Relaxed);
+                    c.asked = false;
                     true
                 }
                 Err(TrySendError::Disconnected(_)) => false,
@@ -141,7 +205,7 @@ impl Hub {
         self.viewers.store(0, Relaxed);
     }
 
-    fn join(&self) -> Option<std::sync::mpsc::Receiver<Message>> {
+    fn join(&self) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
         if self.closed.load(Relaxed) {
             return None;
         }
@@ -150,10 +214,22 @@ impl Hub {
         for m in [&st.config, &st.video, &st.audio].into_iter().flatten() {
             let _ = tx.try_send(m.clone());
         }
-        st.clients.push(Client { tx, waiting: true });
+        let back = Arc::new(Feedback {
+            queued: AtomicUsize::new(0),
+            acked: AtomicU64::new(u64::MAX),
+            gone: AtomicBool::new(false),
+        });
+        st.clients.push(Client {
+            tx,
+            back: back.clone(),
+            started: false,
+            waiting: true,
+            asked: true,
+            sent: 0,
+        });
         self.recount(&st);
         self.need_key.store(true, Relaxed);
-        Some(rx)
+        Some((rx, back))
     }
 }
 
@@ -233,34 +309,73 @@ fn serve(hub: Option<&Hub>, mut s: TcpStream) -> std::io::Result<()> {
 
     match (method, code_ok, action, ws_key) {
         ("GET", true, "ws", Some(key)) => {
-            let Some(rx) = hub.join() else { return Ok(()) };
+            let Some((rx, back)) = hub.join() else { return Ok(()) };
             let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
             write!(
                 s,
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
             )?;
-            let mut ws = WebSocket::from_raw_socket(s, Role::Server, None);
-            while let Ok(m) = rx.recv() {
-                if ws.write(m).is_err() {
-                    return Ok(());
+            s.set_read_timeout(None)?;
+            let reader = s.try_clone()?;
+            std::thread::scope(|sc| {
+                sc.spawn(|| listen(hub, &back, reader));
+                let end = s.try_clone();
+                let mut ws = WebSocket::from_raw_socket(s, Role::Server, None);
+                let _ = deliver(&mut ws, &rx, &back);
+                back.gone.store(true, Relaxed);
+                // Também destrava quem está lendo.
+                if let Ok(s) = end {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
                 }
-                // Junta o que já está na fila antes de empurrar para a rede.
-                while let Ok(m) = rx.try_recv() {
-                    if ws.write(m).is_err() {
-                        return Ok(());
-                    }
-                }
-                if ws.flush().is_err() {
-                    return Ok(());
-                }
-            }
-            let _ = ws.close(None);
-            let _ = ws.flush();
+            });
             Ok(())
         }
         ("GET" | "HEAD", true, "", _) => reply(&mut s, method, "200 OK", "text/html", &PLAYER),
         _ => reply(&mut s, method, "404 Not Found", "text/html", NOT_FOUND),
     }
+}
+
+/// Manda as mensagens da fila até a transmissão acabar ou a conexão cair.
+fn deliver(ws: &mut WebSocket<TcpStream>, rx: &std::sync::mpsc::Receiver<Message>, back: &Feedback) -> tungstenite::Result<()> {
+    let count = |m: &Message| {
+        if m.is_binary() && matches!(m.clone().into_data().first(), Some(3 | 4)) {
+            back.queued.fetch_sub(1, Relaxed);
+        }
+    };
+    while let Ok(m) = rx.recv() {
+        count(&m);
+        ws.write(m)?;
+        // Junta o que já está na fila antes de empurrar para a rede.
+        while let Ok(m) = rx.try_recv() {
+            count(&m);
+            ws.write(m)?;
+        }
+        ws.flush()?;
+    }
+    ws.close(None)?;
+    ws.flush()
+}
+
+/// Escuta o espectador: "a123" = o quadro do instante 123 chegou; "k" = precisa de um completo.
+fn listen(hub: &Hub, back: &Feedback, s: TcpStream) {
+    let cfg = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(256)).max_frame_size(Some(256));
+    let mut ws = WebSocket::from_raw_socket(s, Role::Server, Some(cfg));
+    let mut last_key = Instant::now();
+    loop {
+        match ws.read() {
+            Ok(Message::Text(t)) => {
+                if let Some(n) = t.strip_prefix('a').and_then(|n| n.parse::<u64>().ok()) {
+                    back.acked.store(n.min(u64::MAX - 1), Relaxed);
+                } else if t.as_str() == "k" && last_key.elapsed() > Duration::from_secs(1) {
+                    last_key = Instant::now();
+                    hub.need_key.store(true, Relaxed);
+                }
+            }
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    back.gone.store(true, Relaxed);
 }
 
 fn reply(s: &mut TcpStream, method: &str, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
@@ -310,11 +425,11 @@ mod tests {
     fn espectador_comeca_no_quadro_chave_e_recebe_o_fim() {
         let hub = Hub::new("A".into(), vec![9]);
         hub.set_video("{}".into(), vec![8]);
-        let rx = hub.join().unwrap();
+        let (rx, _back) = hub.join().unwrap();
         assert_eq!(hub.viewers(), 1);
-        hub.send_video(vec![1], false);
+        hub.send_video(vec![1], false, 1);
         hub.send_audio(vec![2]);
-        hub.send_video(vec![3], true);
+        hub.send_video(vec![3], true, 2);
         hub.send_audio(vec![4]);
         hub.close();
         let got: Vec<_> = rx
@@ -333,5 +448,35 @@ mod tests {
                 br#"{"t":"end"}"#.to_vec(),
             ]
         );
+    }
+
+    #[test]
+    fn internet_lenta_pula_para_o_agora() {
+        let hub = Hub::new("A".into(), vec![9]);
+        let (rx, back) = hub.join().unwrap();
+        let videos = || rx.try_iter().filter(|m| m.clone().into_data().first() == Some(&3)).count();
+        let frame = |i: u64, key: bool| {
+            hub.send_video(vec![0], key, i * 1500); // 60 quadros por segundo
+            back.queued.store(0, Relaxed);
+        };
+        frame(0, true);
+        back.acked.store(0, Relaxed);
+        // O espectador parou de confirmar: depois de 0,6 s nada mais é mandado para ele.
+        (1..200).for_each(|i| frame(i, false));
+        assert_eq!(videos(), 38);
+        assert_eq!(hub.drops.load(Relaxed), 1);
+        // Tudo chegou: pede um quadro completo, uma vez só, e recomeça por ele.
+        back.acked.store(37 * 1500, Relaxed);
+        hub.need_key.store(false, Relaxed);
+        frame(200, false);
+        assert!(hub.need_key.swap(false, Relaxed));
+        frame(201, false);
+        assert!(!hub.need_key.load(Relaxed));
+        assert_eq!(videos(), 0);
+        frame(202, true);
+        assert_eq!(videos(), 1);
+        back.gone.store(true, Relaxed);
+        frame(203, false);
+        assert_eq!(hub.viewers(), 0);
     }
 }

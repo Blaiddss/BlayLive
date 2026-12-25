@@ -37,12 +37,14 @@ Baixe sempre por esta página.
 ## O que ele faz
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
-- **O Discord nunca vai no som.**
+- **O programa Discord nunca vai no som.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador.
+- **Atualiza sozinho:** quando sai versão nova, aparece um botão que baixa e troca o programa.
 - **Qualidade:** 720p30, 1080p60, 1440p120 ou personalizada, até 4K e 120 fps.
 - **GPU ou processador,** você escolhe quem faz o trabalho.
 - **Troca no ar:** mude de janela, qualidade ou GPU/CPU sem parar. O link continua o mesmo.
 - **Link novo a cada transmissão:** ao parar, o antigo deixa de funcionar.
-- **Player completo:** volume, tela cheia, voltar alguns minutos e ajuste de atraso.
+- **Tempo real:** cada quadro aparece assim que chega, sem gravar nem guardar o vídeo. Se a internet de alguém falhar, ele pula para o agora em vez de ficar atrasado.
+- **Player simples:** volume, tela cheia e miniplayer.
 - **Leve:** com outra janela na frente e sem transmitir, quase não usa processador.
 
 O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) chegou a 65 fps.
@@ -52,8 +54,9 @@ O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) che
 |---|---|---|
 | Captura | `src/capture.rs`, `src/gfx.rs` | Windows Graphics Capture; redimensiona e converte na GPU |
 | Vídeo | `src/encoder.rs` | H.264 pelo chip da GPU ou pelo processador (Media Foundation) |
-| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o Discord |
-| Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | MP4 fragmentado por WebSocket |
+| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord |
+| Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |
+| Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
 | Interface | `src/ui.rs` | egui |
 
@@ -79,7 +82,8 @@ Se for distribuir a sua própria versão, use o seu encurtador: troque o endere�
 
 - O túnel gratuito da Cloudflare (sem conta) é feito para testes: não tem garantia de funcionamento e tem limite de uso. Para distribuir o programa a muita gente, use domínio e servidor próprios: só `src/tunnel.rs` precisa mudar.
 - Quem transmite envia o vídeo para cada espectador: a internet de envio limita quantas pessoas assistem (1080p60 usa uns 8 Mbps por pessoa).
-- Com o Discord aberto **dentro do navegador**, o Windows não permite separar os sons: o navegador inteiro fica mudo na transmissão até ser fechado.
+- O atraso nunca é zero: a imagem precisa ser comprimida e viajar pela internet até quem assiste. Quanto mais longe e pior a conexão, maior ele fica.
+- Com o Discord aberto **dentro do navegador**, a chamada dele vai na transmissão junto com o som do navegador.
 - Duas janelas do mesmo navegador compartilham o som.
 - iPhone precisa de iOS 17.1 ou mais novo.
 

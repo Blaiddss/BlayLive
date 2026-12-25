@@ -14,8 +14,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:10px}
 #stage{position:fixed;inset:0;background:#000;user-select:none;-webkit-user-select:none}
 #stage.idle{cursor:none}
-video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
-video.fill{object-fit:cover}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.fill video,.fill canvas{object-fit:cover}
 .bar{position:absolute;left:0;right:0;transition:opacity .25s,transform .25s;padding:16px max(18px,env(safe-area-inset-right)) 16px max(18px,env(safe-area-inset-left))}
 .top{top:0;display:flex;align-items:center;gap:10px;background:linear-gradient(#000b,#0000);padding-bottom:44px;pointer-events:none}
 .bottom{bottom:0;background:linear-gradient(#0000,#000d);padding-top:56px;padding-bottom:max(14px,env(safe-area-inset-bottom))}
@@ -38,11 +38,7 @@ input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;ba
 input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--p),rgba(255,255,255,.24) var(--p))}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff;margin-top:-5px}
 input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
-#seek{width:100%;display:block}
 #vol{width:88px;margin-right:8px}
-#golive{height:32px;padding:0 14px 0 12px;border-radius:16px;display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;transition:background .18s}
-#golive:not(.live){background:rgba(255,255,255,.14)}
-#behind{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;margin-left:4px}
 #menu{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:84px;width:min(300px,calc(100vw - 32px));max-height:calc(100vh - 110px);overflow:auto;background:rgba(14,14,15,.97);border:1px solid var(--line);border-radius:20px;padding:8px;opacity:0;transform:translateY(10px) scale(.98);transform-origin:100% 100%;transition:opacity .16s,transform .16s;visibility:hidden}
 #menu.on{opacity:1;transform:none;visibility:visible}
 #menu h4{margin:12px 10px 8px;font-size:12px;font-weight:600;color:var(--dim)}
@@ -63,15 +59,15 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
 #unmute.on{display:block}
 #stats{position:absolute;left:18px;top:62px;margin:0;padding:12px 14px;border-radius:14px;background:var(--glass);font:12px/1.6 Consolas,ui-monospace,monospace;display:none;pointer-events:none;white-space:pre}
 #stats.on{display:block}
-@media(max-width:560px){#vol{display:none}.ic{width:42px}#behind{display:none}}
+@media(max-width:560px){#vol{display:none}.ic{width:42px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-video{transition:opacity .3s}.covered video{opacity:.18}[hidden]{display:none!important}
+video,canvas{transition:opacity .3s}.covered video,.covered canvas{opacity:.18}[hidden]{display:none!important}
 .brand img{height:1.15em;width:1.15em;margin-right:.45em;vertical-align:-.2em}
 </style>
 </head>
 <body>
 <div id="stage">
-  <video id="v" playsinline webkit-playsinline disableremoteplayback></video>
+  <video id="v" playsinline webkit-playsinline disableremoteplayback></video><canvas id="c" hidden></canvas>
   <div id="center"><div class="load" id="load"><i></i><i></i><i></i><i></i></div><h1 id="ct">Conectando</h1><p id="cp"></p></div>
   <button id="unmute">Ativar o som</button>
   <pre id="stats"></pre>
@@ -81,13 +77,9 @@ video{transition:opacity .3s}.covered video{opacity:.18}[hidden]{display:none!im
     <div class="pill" id="people" hidden></div>
   </div>
   <div class="bar bottom" id="controls">
-    <input type="range" id="seek" min="0" max="1000" value="1000" aria-label="Posição">
     <div class="row">
-      <button class="ic" id="play" aria-label="Pausar (K)"></button>
       <button class="ic" id="mute" aria-label="Som (M)"></button>
       <input type="range" id="vol" min="0" max="100" value="100" aria-label="Volume">
-      <button id="golive" class="live"><i class="dot"></i>AO VIVO</button>
-      <span id="behind"></span>
       <div class="grow"></div>
       <button class="ic" id="gear" aria-label="Configurações" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
       <button class="ic" id="pip" aria-label="Miniplayer (I)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><rect class="f" x="12" y="11.5" width="6.5" height="5" rx="1.2"/></svg></button>
@@ -96,10 +88,6 @@ video{transition:opacity .3s}.covered video{opacity:.18}[hidden]{display:none!im
   </div>
   <div id="menu">
     <div class="item"><span>Qualidade</span><b id="q">–</b></div>
-    <h4>Atraso</h4>
-    <div class="seg" data-key="delay"><button data-v="0.4">Mínimo</button><button data-v="1">Normal</button><button data-v="3">Estável</button></div>
-    <h4>Velocidade (ao voltar no tempo)</h4>
-    <div class="seg" data-key="speed"><button data-v="0.5">0,5×</button><button data-v="1">1×</button><button data-v="1.5">1,5×</button><button data-v="2">2×</button></div>
     <h4>Imagem</h4>
     <div class="seg" data-key="fit"><button data-v="0">Inteira</button><button data-v="1">Preencher</button></div>
     <button class="item" id="statsbtn"><span>Estatísticas</span><b id="statsv">Desligadas</b></button>
@@ -107,193 +95,254 @@ video{transition:opacity .3s}.covered video{opacity:.18}[hidden]{display:none!im
 </div>
 <script>
 'use strict';
-const $=id=>document.getElementById(id), v=$('v'), stage=$('stage');
+const $=id=>document.getElementById(id), v=$('v'), cv=$('c'), stage=$('stage');
 const ICON={
-  play:'<svg viewBox="0 0 24 24"><path class="f" d="M7 4.6v14.8c0 .8.9 1.3 1.6.9l11.6-7.4c.6-.4.6-1.4 0-1.8L8.6 3.7C7.9 3.3 7 3.8 7 4.6z"/></svg>',
-  pause:'<svg viewBox="0 0 24 24"><rect class="f" x="6" y="4" width="4.4" height="16" rx="1.4"/><rect class="f" x="13.6" y="4" width="4.4" height="16" rx="1.4"/></svg>',
   on:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.2 6.3a8 8 0 0 1 0 11.4"/></svg>',
   off:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>'
 };
 const store={get(k,d){try{return localStorage.getItem('bl_'+k)??d}catch{return d}},set(k,x){try{localStorage.setItem('bl_'+k,x)}catch{}}};
-const opt={delay:+store.get('delay','1'),speed:1,fit:+store.get('fit','0')};
-const MS=window.MediaSource||window.ManagedMediaSource;
-const KEEP=120; // segundos que dá para voltar
-
-let ws,ms,sb={},q={v:[],a:[]},cfg=null,follow=true,ended=false,started=false,tries=0,firstFail=0,bytes=0,rate=0,userPaused=false,lost=0;
+const opt={fit:+store.get('fit','0')};
+let vol=+store.get('vol','1'),muted=false;
+let ws,cfg=null,ended=false,live=false,tries=0,firstFail=0,bytes=0,shown=0,skipped=0,lastAck=0,got=null;
 
 function say(title,text='',loading=false){stage.classList.toggle('covered',!!title);$('center').classList.toggle('off',!title);$('ct').textContent=title||'';$('cp').textContent=text;$('load').style.display=loading?'flex':'none'}
-function badge(t,live){$('state').textContent=t;$('badge').classList.toggle('live',!!live)}
+function badge(t,on){$('state').textContent=t;$('badge').classList.toggle('live',!!on)}
+function onAir(){if(live||ended)return;live=true;say('');badge('Ao vivo',true);wake()}
 
+// O BlayLive manda sempre o mesmo formato (src/mp4.rs), então a posição de cada campo é fixa.
+function parse(b){
+  const d=new DataView(b.buffer,b.byteOffset,b.byteLength),n=d.getUint32(80),out=[];
+  const time=d.getUint32(60)*4294967296+d.getUint32(64);let at=d.getUint32(0)+8;
+  for(let i=0;i<n;i++){const size=d.getUint32(92+12*i);out.push(b.subarray(at,at+size));at+=size}
+  return{time,key:d.getUint32(96)===0x02000000,parts:out};
+}
+
+// ---------- Direto: cada quadro aparece assim que chega. Nada é guardado.
+const direct={
+  dec:null,desc:null,wait:true,soft:false,sentAt:new Map(),delay:0,
+  ctx:null,audio:null,gain:null,node:null,adec:null,level:0,
+  init(b){ // o avcC fica dentro do cabeçalho do MP4
+    const i=find(b,'avcC');this.desc=b.slice(i+4,i-4+new DataView(b.buffer,b.byteOffset).getUint32(i-4));this.open()},
+  open(){
+    try{this.dec?.close()}catch{}
+    this.wait=true;this.sentAt.clear();
+    const dec=this.dec=new VideoDecoder({output:f=>this.draw(f),error:e=>{if(dec===this.dec)this.fail(e)}});
+    try{dec.configure({codec:cfg.codec,description:this.desc,codedWidth:cfg.w,codedHeight:cfg.h,optimizeForLatency:true,hardwareAcceleration:this.soft?'prefer-software':'no-preference'})}
+    catch(e){this.fail(e)}
+  },
+  fail(e){console.warn(e);
+    if(!this.soft){this.soft=true;this.open();send('k')}
+    else if(MS){engine=buffered;cv.hidden=true;try{ws.close()}catch{}}
+    else{ended=true;say('Vídeo não suportado','Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.')}},
+  draw(f){
+    const t=this.sentAt.get(f.timestamp);if(t){this.delay+=(performance.now()-t-this.delay)*.1;this.sentAt.delete(f.timestamp)}
+    if(cv.width!==f.displayWidth||cv.height!==f.displayHeight){cv.width=f.displayWidth;cv.height=f.displayHeight}
+    (this.g??=cv.getContext('2d',{alpha:false})).drawImage(f,0,0);f.close();shown++;cv.hidden=false;onAir()},
+  video(b){
+    const m=parse(b);ack(m.time);
+    if(!this.dec||this.dec.state!=='configured')return;
+    // Aparelho lento: pula para o próximo quadro completo em vez de ir ficando para trás.
+    if(!this.wait&&this.dec.decodeQueueSize>12){this.wait=true;skipped++;send('k')}
+    if(this.wait&&!m.key)return;
+    this.wait=false;
+    const ts=Math.round(m.time*100/9);if(this.sentAt.size>60)this.sentAt.clear();this.sentAt.set(ts,performance.now());
+    this.dec.decode(new EncodedVideoChunk({type:m.key?'key':'delta',timestamp:ts,data:m.parts[0]}))},
+  sound(b){
+    if(!this.node||this.ctx.state!=='running')return;
+    if(!this.adec||this.adec.state==='closed'){
+      this.adec=new AudioDecoder({error:e=>console.warn(e),output:a=>{
+        const n=a.numberOfFrames,l=new Float32Array(n),r=new Float32Array(n);
+        a.copyTo(l,{planeIndex:0,format:'f32-planar'});a.copyTo(r,{planeIndex:1,format:'f32-planar'});a.close();
+        this.node.port.postMessage([l,r],[l.buffer,r.buffer])}});
+      this.adec.configure(AAC)}
+    const m=parse(b);m.parts.forEach((p,i)=>this.adec.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round((m.time+i*1024)/.048),data:p})))},
+  async start(){
+    if(this.ctx)return;
+    const c=this.ctx=new AudioContext({latencyHint:'interactive',sampleRate:48000});
+    c.onstatechange=()=>$('unmute').classList.toggle('on',c.state!=='running'&&!muted);
+    this.gain=c.createGain();this.gain.connect(c.destination);this.apply();
+    const url=URL.createObjectURL(new Blob(['('+worklet+')()'],{type:'text/javascript'}));
+    await c.audioWorklet.addModule(url);URL.revokeObjectURL(url);
+    this.node=new AudioWorkletNode(c,'som',{numberOfInputs:0,outputChannelCount:[2]});
+    this.node.port.onmessage=e=>[this.level,this.goal]=e.data;this.node.connect(this.gain);
+    c.resume().catch(()=>{});setTimeout(()=>c.onstatechange(),300)},
+  apply(){if(this.gain)this.gain.gain.value=muted?0:vol*vol;if(!muted&&live)this.ctx?.resume().catch(()=>{})},
+  reset(){try{this.dec?.close()}catch{}this.dec=null;this.wait=true},
+  stats(){return`Atraso      ${this.delay.toFixed(0)} ms para abrir o quadro
+Som         ${(this.level/48).toFixed(0)} ms de folga`}
+};
+// Toca o som com a menor folga que não picota: cresce se a rede falhar e volta a diminuir depois.
+function worklet(){
+  const N=65536,MIN=1920;
+  registerProcessor('som',class extends AudioWorkletProcessor{
+    constructor(){super();this.b=[new Float32Array(N),new Float32Array(N)];this.w=0;this.r=0;this.on=false;this.goal=2400;this.calm=0;this.low=N;
+      this.port.onmessage=e=>{const[l,r]=e.data;for(let i=0;i<l.length;i++){const k=(this.w+i)%N;this.b[0][k]=l[i];this.b[1][k]=r[i]}this.w+=l.length}}
+    process(_,[out]){
+      const n=out[0].length;let have=this.w-this.r;
+      if(have>this.goal+7200){this.r=this.w-this.goal;have=this.goal}
+      if(!this.on){if(have<this.goal)return true;this.on=true;this.low=N}
+      this.low=Math.min(this.low,have);
+      if(have<n+2){this.on=false;this.goal=Math.min(this.goal+960,9600);this.calm=0;return true}
+      const step=this.fast?1.006:1,cut=this.cut|0;this.cut=0; // o corte emenda as duas partes aos poucos
+      for(let i=0;i<n;i++){const p=Math.floor(this.r),f=this.r-p,a=p%N,b=(p+1)%N;
+        for(let c=0;c<out.length;c++){const x=this.b[c&1],y=x[a]+(x[b]-x[a])*f;out[c][i]=cut?y+(x[(a+cut)%N]-y)*(i+1)/n:y}this.r+=step}
+      this.r+=cut;
+      if((this.calm+=n)%24000<n){ // a cada meio segundo olha a menor sobra
+        this.fast=this.low>this.goal*.6;if(this.low>this.goal+960)this.cut=this.low-this.goal; // sobrou o tempo todo: é só atraso
+        this.port.postMessage([this.low,this.goal]);this.low=N;
+        if(this.calm>240000){this.calm=0;this.goal=Math.max(MIN,this.goal-480)}}
+      return true}
+  })
+}
+
+// ---------- Reserva: navegadores sem WebCodecs usam o player comum, com a menor folga possível.
+const MS=window.MediaSource||window.ManagedMediaSource,GAP=.25;
+const buffered={
+  ms:null,sb:{},q:{v:[],a:[]},url:null,next:null,first:null,started:false,
+  init(b){
+    if(this.ms&&!this.dead){this.q.v=[b];this.next='video/mp4; codecs="'+cfg.codec+'"';this.pump('v');return}
+    this.q={v:[b],a:this.first?[this.first]:[]};this.sb={};this.started=false;this.dead=false;
+    const ms=this.ms=new MS();if(this.url)URL.revokeObjectURL(this.url);
+    v.src=this.url=URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen',()=>{
+      if(ms!==this.ms||this.sb.v)return;
+      try{this.sb.v=ms.addSourceBuffer('video/mp4; codecs="'+cfg.codec+'"');this.sb.a=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"')}
+      catch(e){ended=true;say('Vídeo não suportado','Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.');return}
+      for(const k of['v','a']){this.sb[k].addEventListener('updateend',()=>{this.begin();this.pump(k)});this.sb[k].addEventListener('error',()=>this.broken())}
+      this.pump('v');this.pump('a')})},
+  broken(){this.dead=true;try{ws.close()}catch{}},
+  audioInit(b){this.first=b;if(this.ms&&!this.dead){this.q.a.push(b);this.pump('a')}},
+  video(b){ack(parse(b).time);this.q.v.push(b);this.pump('v')},
+  sound(b){if(!this.ms)return;this.q.a.push(b);this.pump('a')},
+  pump(k){
+    const b=this.sb[k],q=this.q[k];if(!b||b.updating||!q.length||this.ms.readyState!=='open')return;
+    try{
+      if(k==='v'&&this.next){b.changeType?.(this.next);this.next=null}
+      const all=new Uint8Array(q.reduce((n,x)=>n+x.length,0));let o=0;for(const x of q){all.set(x,o);o+=x.length}
+      b.appendBuffer(all);this.q[k]=[];
+    }catch(e){if(e.name==='QuotaExceededError')this.trim(2);else this.broken()}},
+  trim(keep){for(const b of[this.sb.v,this.sb.a])if(b&&!b.updating&&b.buffered.length&&v.currentTime-b.buffered.start(0)>keep+4)try{b.remove(b.buffered.start(0),v.currentTime-keep)}catch{}},
+  edge(){try{const e=b=>b.buffered.length?b.buffered.end(b.buffered.length-1):0;return Math.min(e(this.sb.v),e(this.sb.a))}catch{return 0}},
+  begin(){
+    const a=this.sb.v,b=this.sb.a;if(this.started||!a?.buffered.length||!b?.buffered.length)return;
+    const s=Math.max(a.buffered.start(0),b.buffered.start(0));if(this.edge()<=s)return;
+    this.started=true;v.currentTime=Math.max(s,this.edge()-GAP);this.play();onAir()},
+  play(){v.play()?.catch(e=>{if(e.name!=='NotAllowedError')return;v.muted=true;$('unmute').classList.add('on');v.play().catch(()=>{})})},
+  tick(){
+    if(!this.started||ended)return;
+    const e=this.edge(),t=v.currentTime,lag=e-t,b=v.buffered;
+    if(v.paused&&!document.hidden)this.play();
+    if(v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.1){v.currentTime=b.start(i)+.02;skipped++;break}
+    if(lag>GAP+.7){v.currentTime=e-GAP;skipped++}
+    v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(2)},
+  start(){},apply(){v.volume=vol;v.muted=muted;if(!muted)$('unmute').classList.remove('on')},
+  reset(){this.dead=true},
+  stats(){const y=v.getVideoPlaybackQuality?.();if(y){shown=y.totalVideoFrames-(this.n||0);this.n=y.totalVideoFrames}return`Atraso      ${((this.edge()-v.currentTime)*1000).toFixed(0)} ms no player`}
+};
+setInterval(()=>{if(engine===buffered)buffered.tick()},100);
+
+// ---------- Conexão
+const AAC={codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:2,description:new Uint8Array([0x11,0x90])};
+let engine=buffered;
+const find=(b,s)=>{for(let i=4;i<b.length-4;i++)if(b[i]===s.charCodeAt(0)&&b[i+1]===s.charCodeAt(1)&&b[i+2]===s.charCodeAt(2)&&b[i+3]===s.charCodeAt(3))return i;return-1};
+const send=t=>{if(ws?.readyState===1)ws.send(t)};
+// Conta ao BlayLive até onde o vídeo chegou: se a internet ficar para trás, ele pula para o agora.
+function ack(t){got=t;tell()}
+function tell(){const n=performance.now();if(got!==null&&n-lastAck>40){lastAck=n;send('a'+got);got=null}}
+async function choose(){
+  const forced=new URLSearchParams(location.search).get('modo');
+  try{
+    if(forced==='reserva'||!('VideoDecoder'in window&&'AudioDecoder'in window&&'AudioWorkletNode'in window))return;
+    const[a,b]=await Promise.all([VideoDecoder.isConfigSupported({codec:'avc1.64002A',codedWidth:1920,codedHeight:1080}),AudioDecoder.isConfigSupported(AAC)]);
+    if(a.supported&&b.supported)engine=direct;
+  }catch(e){console.warn(e)}
+}
 function connect(){
   if(ended)return;
-  audioInit=null;
-  const base=location.pathname.replace(/\/+$/,'');
-  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+base+'/ws');
-  ws.binaryType='arraybuffer';
+  const me=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+location.pathname.replace(/\/+$/,'')+'/ws');
+  ws.binaryType='arraybuffer';got=null;engine.reset();
   ws.onmessage=e=>{
+    if(me!==ws)return;
     if(typeof e.data==='string'){const m=JSON.parse(e.data);
-      if(m.t==='cfg'){tries=0;firstFail=0;config(m)}
+      if(m.t==='cfg'){tries=0;firstFail=0;cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps'}
       else if(m.t==='n'){const p=$('people');p.hidden=false;p.textContent=m.n===1?'1 assistindo':m.n+' assistindo'}
       else if(m.t==='end'){ended=true;finish()}
       return}
     bytes+=e.data.byteLength;
-    const d=new Uint8Array(e.data),k=d[0],body=d.subarray(1);
-    if(k===2)audioInit=body; // pode chegar antes da configuração do vídeo
-    if(k===1||k===3)q.v.push(body);else q.a.push(body);
-    pump('v');pump('a');
+    const d=new Uint8Array(e.data),b=d.subarray(1);
+    if(d[0]===1){engine.start();engine.init(b)}else if(d[0]===2)engine.audioInit?.(b);
+    else if(d[0]===3)engine.video(b);else engine.sound(b);
+    tell();
   };
   ws.onclose=()=>{
-    if(ended)return;
-    firstFail=firstFail||Date.now();
+    if(ended||me!==ws)return;
+    live=false;firstFail=firstFail||Date.now();
     if(Date.now()-firstFail>45000){ended=true;say('Transmissão fora do ar','Quem transmite pode ter perdido a internet ou encerrado. Peça um link novo.');badge('Fora do ar');return}
-    if(v.readyState<3)say('Reconectando','',true);badge('Reconectando');
-    setTimeout(connect,Math.min(4000,500*2**tries++));
+    say('Reconectando','',true);badge('Reconectando');
+    setTimeout(connect,Math.min(4000,300*2**tries++));
   };
 }
-let url=null,audioInit=null;
+function finish(){say('A transmissão acabou','Obrigado por assistir.');badge('Encerrada');$('people').hidden=true;$('unmute').classList.remove('on');v.pause();direct.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
 
-function config(m){
-  const first=!ms||ms.dead||ws!==ms.ws;
-  cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps';
-  if(!first){ // mudou a qualidade no meio: mesmo player, novo cabeçalho
-    q.v=[];sb.next=mime(m);return}
-  q={v:[],a:audioInit?[audioInit]:[]};sb={};started=false;
-  ms=new MS();ms.ws=ws;
-  if(url)URL.revokeObjectURL(url);
-  url=URL.createObjectURL(ms);v.src=url;
-  const mine=ms;
-  ms.addEventListener('sourceopen',()=>{
-    if(mine!==ms||sb.v)return;
-    try{sb.v=ms.addSourceBuffer(mime(cfg));sb.a=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"')}
-    catch(e){ended=true;say('Vídeo não suportado','Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.');return}
-    for(const k of['v','a']){sb[k].addEventListener('updateend',()=>{start();pump(k)});sb[k].addEventListener('error',()=>{mine.dead=true;try{ws.close()}catch{}})}
-    pump('v');pump('a');
-  });
-  say('Carregando','',true);badge('Conectando');
-}
-const mime=m=>'video/mp4; codecs="'+m.codec+'"';
-
-function pump(k){
-  const b=sb[k];
-  if(!b||b.updating||!q[k].length||ms.readyState!=='open')return;
-  try{
-    if(k==='v'&&sb.next){if(b.changeType)b.changeType(sb.next);sb.next=null}
-    const list=q[k];let n=0;for(const x of list)n+=x.length;
-    const all=new Uint8Array(n);let o=0;for(const x of list){all.set(x,o);o+=x.length}
-    b.appendBuffer(all);q[k]=[];
-  }catch(e){
-    if(e.name==='QuotaExceededError'){const s=b.buffered.length?b.buffered.start(0):0,to=Math.max(s,v.currentTime-8);
-      if(to>s+1)b.remove(s,to);else q[k]=[]}
-    else{ms.dead=true;try{ws.close()}catch{}}
-  }
-}
-function edge(){const e=b=>b&&b.buffered.length?b.buffered.end(b.buffered.length-1):0;try{const a=e(sb.v),c=e(sb.a);return c?Math.min(a,c):a}catch{return 0}}
-function floor_(){try{return sb.v.buffered.length?sb.v.buffered.start(0):0}catch{return 0}}
-
-function start(){
-  if(started||!sb.v||!sb.v.buffered.length||!sb.a.buffered.length)return;
-  if(edge()<=sb.v.buffered.start(0))return;
-  started=true;v.currentTime=Math.max(sb.v.buffered.start(0),sb.a.buffered.start(0),edge()-opt.delay);
-  follow=true;say('');badge('Ao vivo',true);tryPlay();
-}
-function tryPlay(){
-  if(userPaused)return;
-  const p=v.play();if(!p)return;
-  p.catch(e=>{if(e.name!=='NotAllowedError')return;
-    v.muted=true;$('unmute').classList.add('on');v.play().catch(()=>{})});
-}
-function finish(){say('A transmissão acabou','Obrigado por assistir.');badge('Encerrada');$('people').hidden=true;$('golive').hidden=true;v.pause()}
-// Depois do fim ainda dá para rever os últimos minutos: o aviso sai da frente.
-v.addEventListener('playing',()=>{if(ended)say('')});
-
-// Mantém perto do ao vivo, com ajustes de velocidade que não dá para perceber.
 setInterval(()=>{
-  if(!started||ended)return;
-  const e=edge(),t=v.currentTime,lag=e-t,b=v.buffered;
-  if(!v.paused&&v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.15){v.currentTime=b.start(i)+.02;lost++;break}
-  if(follow&&!v.paused){
-    if(lag>opt.delay+2.5)v.currentTime=e-opt.delay;
-    v.playbackRate=lag>opt.delay+.3?1.08:lag<opt.delay*.4?.95:1;
-  }else if(!follow)v.playbackRate=opt.speed;
-  if(!follow&&lag<opt.delay+.5&&!v.paused)follow=true;
-  const s=floor_();
-  if(t<s&&b.length){v.currentTime=s+.2}
-  for(const k of['v','a']){const x=sb[k];if(x&&!x.updating&&x.buffered.length&&e-x.buffered.start(0)>KEEP+15&&t-x.buffered.start(0)>12)try{x.remove(x.buffered.start(0),Math.min(e-KEEP,t-8))}catch{}}
-  ui();
-},250);
-
-let frames=0,shown=0;
-setInterval(()=>{rate=bytes*8/1e6;bytes=0;
-  const qy=v.getVideoPlaybackQuality?.();if(qy){shown=qy.totalVideoFrames-frames;frames=qy.totalVideoFrames}
+  const extra=engine.stats();
   if($('stats').classList.contains('on'))$('stats').textContent=
-`Imagem      ${v.videoWidth}×${v.videoHeight}
-Quadros     ${shown}/s (${qy?.droppedVideoFrames??0} perdidos)
-Rede        ${rate.toFixed(1)} Mbps
-Atraso      ${(edge()-v.currentTime).toFixed(2)} s no player
-Codec       ${cfg?.codec??'–'}
-Saltos      ${lost}`;
+`Imagem      ${cfg?.w??0}×${cfg?.h??0}
+Quadros     ${shown}/s
+Rede        ${(bytes*8/1e6).toFixed(1)} Mbps
+${extra}
+Saltos      ${skipped}
+Modo        ${engine===direct?'direto':'reserva'}`;
+  bytes=0;shown=0;
 },1000);
 
-function ui(){
-  const e=edge(),s=Math.max(floor_(),e-KEEP),lag=Math.max(0,e-v.currentTime),behind=!follow||v.paused;
-  if(!seeking){const p=follow&&!v.paused?1:Math.max(0,Math.min(1,(v.currentTime-s)/Math.max(.1,e-s)));$('seek').value=p*1000;$('seek').style.setProperty('--p',p*100+'%')}
-  $('golive').classList.toggle('live',!behind);
-  $('behind').textContent=behind&&lag>1?'-'+Math.floor(lag/60)+':'+String(Math.floor(lag%60)).padStart(2,'0'):'';
-}
+// ---------- Controles
 function icons(){
-  $('play').innerHTML=v.paused?ICON.play:ICON.pause;$('play').ariaLabel=v.paused?'Assistir (K)':'Pausar (K)';
-  $('mute').innerHTML=v.muted||!v.volume?ICON.off:ICON.on;
-  const p=v.muted?0:v.volume*100;$('vol').value=p;$('vol').style.setProperty('--p',p+'%');
+  const off=muted||!vol,p=off?0:vol*100;
+  $('mute').innerHTML=off?ICON.off:ICON.on;$('vol').value=p;$('vol').style.setProperty('--p',p+'%');
 }
-function toggle(){if(!started)return;if(v.paused){userPaused=false;tryPlay()}else{userPaused=true;follow=false;v.pause()}wake()}
-function live(){if(!started)return;follow=true;opt.speed=1;marks();v.currentTime=Math.max(floor_(),edge()-opt.delay);userPaused=false;tryPlay();ui()}
-function sound(on){v.muted=!on;if(on){$('unmute').classList.remove('on');if(!v.volume)v.volume=.5}}
-function volume(x){v.volume=Math.max(0,Math.min(1,x));sound(v.volume>0);store.set('vol',v.volume)}
-function jump(d){if(!started)return;const t=v.currentTime+d;if(t>=edge()-opt.delay)return live();follow=false;v.currentTime=Math.max(floor_()+.1,t);ui()}
+function sound(on){muted=!on;if(on){$('unmute').classList.remove('on');if(!vol)vol=.5}engine.apply();icons()}
+function volume(x){vol=Math.max(0,Math.min(1,x));store.set('vol',vol);sound(vol>0)}
+// No modo direto a imagem é desenhada; o miniplayer e o iPhone precisam dela em um <video>.
+async function asVideo(){if(engine===direct&&!v.srcObject){v.muted=true;v.srcObject=cv.captureStream();await v.play()}}
 function full(){
   if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);
   else if(stage.requestFullscreen)stage.requestFullscreen().then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{});
   else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();
-  else v.webkitEnterFullscreen?.();
+  else asVideo().then(()=>v.webkitEnterFullscreen?.()).catch(()=>{});
 }
 function mini(){
-  if(document.pictureInPictureElement)document.exitPictureInPicture();
-  else if(v.requestPictureInPicture)v.requestPictureInPicture().catch(()=>{});
-  else v.webkitSetPresentationMode?.(v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture');
+  if(document.pictureInPictureElement)return document.exitPictureInPicture();
+  asVideo().then(()=>v.requestPictureInPicture?v.requestPictureInPicture():v.webkitSetPresentationMode?.(v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture')).catch(()=>{});
 }
+for(const ev of['leavepictureinpicture','webkitendfullscreen'])v.addEventListener(ev,()=>{if(v.srcObject){v.srcObject.getTracks().forEach(t=>t.stop());v.srcObject=null}});
 if(!document.pictureInPictureEnabled&&!v.webkitSupportsPresentationMode?.('picture-in-picture'))$('pip').hidden=true;
 
-let hide,seeking=false;
+let hide;
 function menu(on){$('menu').classList.toggle('on',on);$('gear').ariaExpanded=String(on);wake()}
 const menuOn=()=>$('menu').classList.contains('on');
-function wake(){stage.classList.remove('idle');clearTimeout(hide);hide=setTimeout(()=>{if(!v.paused&&!menuOn()&&!seeking)stage.classList.add('idle')},2800)}
-
-function marks(){document.querySelectorAll('.seg').forEach(g=>g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.v===opt[g.dataset.key])));v.classList.toggle('fill',!!opt.fit)}
-document.querySelectorAll('.seg').forEach(g=>g.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=g.dataset.key;opt[k]=+b.dataset.v;if(k!=='speed')store.set(k,opt[k]);if(k==='delay')live();if(k==='speed'&&opt.speed<1)follow=false;marks()});
-$('play').onclick=toggle;$('golive').onclick=live;$('fs').onclick=full;$('pip').onclick=mini;
-$('mute').onclick=()=>sound(v.muted||!v.volume);$('unmute').onclick=()=>sound(true);
+function wake(){stage.classList.remove('idle');clearTimeout(hide);hide=setTimeout(()=>{if(live&&!menuOn())stage.classList.add('idle')},2800)}
+function marks(){document.querySelectorAll('.seg').forEach(g=>g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.v===opt[g.dataset.key])));stage.classList.toggle('fill',!!opt.fit)}
+document.querySelectorAll('.seg').forEach(g=>g.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=g.dataset.key;opt[k]=+b.dataset.v;store.set(k,opt[k]);marks()});
+$('fs').onclick=full;$('pip').onclick=mini;
+$('mute').onclick=()=>sound(muted||!vol);$('unmute').onclick=()=>sound(true);
 $('vol').oninput=e=>volume(e.target.value/100);
 $('gear').onclick=()=>menu(!menuOn());
 $('statsbtn').onclick=()=>{$('statsv').textContent=$('stats').classList.toggle('on')?'Ligadas':'Desligadas'};
-$('seek').oninput=e=>{seeking=true;e.target.style.setProperty('--p',e.target.value/10+'%')};
-$('seek').onchange=e=>{seeking=false;const x=e.target.value/1000,h=edge(),s=Math.max(floor_(),h-KEEP);if(x>.985)return live();follow=false;v.currentTime=s+.1+(h-s)*x;ui()};
-let lastTap=0;
-v.onclick=e=>{if(menuOn())return menu(false);
-  if(matchMedia('(hover:none)').matches){stage.classList.contains('idle')?wake():stage.classList.add('idle')}
-  else{const n=Date.now();if(n-lastTap<280){lastTap=0;clearTimeout(v.t);full()}else{lastTap=n;v.t=setTimeout(toggle,285)}}};
+for(const x of[v,cv]){
+  x.onclick=()=>{if(menuOn())return menu(false);if(matchMedia('(hover:none)').matches&&!stage.classList.contains('idle'))stage.classList.add('idle');else wake()};
+  x.ondblclick=full}
 stage.onmousemove=wake;$('controls').ontouchstart=wake;
-document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase(),onRange=e.target.type==='range';
-  const f={k:toggle,' ':e.target.tagName==='BUTTON'?null:toggle,m:$('mute').onclick,f:full,i:mini,l:live,escape:()=>menu(false),
-    arrowleft:onRange?null:()=>jump(-5),arrowright:onRange?null:()=>jump(5),arrowup:onRange?null:()=>volume(v.volume+.05),arrowdown:onRange?null:()=>volume(v.volume-.05)}[k];
+document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const onRange=e.target.type==='range';
+  const f={m:$('mute').onclick,f:full,i:mini,escape:()=>menu(false),arrowup:onRange?null:()=>volume(vol+.05),arrowdown:onRange?null:()=>volume(vol-.05)}[e.key.toLowerCase()];
   if(f){e.preventDefault();f();wake()}};
-for(const ev of['play','pause','volumechange'])v.addEventListener(ev,()=>{icons();ui()});
-v.addEventListener('pause',wake);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&started&&follow&&!userPaused){if(edge()-v.currentTime>opt.delay+1)live();else if(v.paused)tryPlay()}});
 
-v.volume=+store.get('vol','1');v.disableRemotePlayback=true;
-icons();marks();wake();
-if(!MS){ended=true;say('Atualize o navegador','Para assistir no iPhone é preciso iOS 17.1 ou mais novo. No Android e no computador, use o Chrome.');badge('Sem suporte')}
-else{say('Conectando','',true);connect()}
+v.disableRemotePlayback=true;v.volume=vol;
+icons();marks();wake();say('Conectando','',true);
+choose().then(()=>{
+  if(engine===direct||MS)connect();
+  else{ended=true;say('Atualize o navegador','Para assistir no iPhone é preciso iOS 17.1 ou mais novo. No Android e no computador, use o Chrome.');badge('Sem suporte')}
+});
 </script>
 </body>
 </html>

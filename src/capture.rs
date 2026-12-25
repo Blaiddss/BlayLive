@@ -136,7 +136,6 @@ pub fn windows() -> Vec<Source> {
                 return None;
             }
             let detail = exe_name(pid);
-            procs::note_window(&detail, &title, pid);
             Some(Source {
                 target: Target::Window(h.0 as isize),
                 title,

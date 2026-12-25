@@ -393,7 +393,6 @@ fn video(sh: &Shared) -> Result<(), String> {
     let (mut slot, mut has_image) = (0usize, false);
 
     let mut packets: Vec<Packet> = Vec::new();
-    let mut held: Option<Packet> = None;
     let mut sent_header: (Vec<u8>, Vec<u8>) = Default::default();
     let mut seq = 0u32;
     let mut next = sh.clock.elapsed();
@@ -420,7 +419,6 @@ fn video(sh: &Shared) -> Result<(), String> {
                         cap = None;
                         full = None;
                         has_image = false;
-                        held = None;
                         sent_header = Default::default();
                     }
                     Err(e) => sh.notice(format!("Não deu para trocar a qualidade: {e}")),
@@ -483,7 +481,6 @@ fn video(sh: &Shared) -> Result<(), String> {
 
         // 3. Sem ninguém assistindo, não gasta nada codificando.
         if sh.hub.viewers() == 0 {
-            held = None;
             pacer.sleep(Duration::from_millis(40));
             next = sh.clock.elapsed();
             if stat_t.elapsed() > Duration::from_secs(1) {
@@ -539,22 +536,19 @@ fn video(sh: &Shared) -> Result<(), String> {
                 if sent_header.0.is_empty() {
                     continue;
                 }
-                // A duração de um quadro só é conhecida quando chega o seguinte.
-                if let Some(h) = held.replace(p) {
-                    let to = |us: u64| us * 9 / 100;
-                    let end = to(held.as_ref().unwrap().pts);
-                    let dur = end.saturating_sub(to(h.pts)).clamp(1, 90_000) as u32;
-                    seq += 1;
-                    sh.hub
-                        .send_video(mp4::fragment(seq, to(h.pts), &[(&h.data, dur, h.key)]), h.key);
-                }
+                // Sai na hora, sem esperar o quadro seguinte para saber a duração exata. A folga
+                // evita buracos quando um quadro atrasa; o próximo corta o que sobrar.
+                let time = p.pts * 9 / 100;
+                seq += 1;
+                let frag = mp4::fragment(seq, time, &[(&p.data, 135_000 / pipe.fps, p.key)]);
+                sh.hub.send_video(frag, p.key, time);
             }
             let left = next.saturating_sub(sh.clock.elapsed());
             if left.is_zero() {
                 break;
             }
-            if pipe.enc.in_flight > 0 && left > Duration::from_millis(4) {
-                pacer.sleep(Duration::from_millis(3));
+            if pipe.enc.in_flight > 0 && left > Duration::from_millis(2) {
+                pacer.sleep(Duration::from_millis(1));
                 if result.is_ok() {
                     result = pipe.enc.drain(&mut packets);
                 }
@@ -574,7 +568,6 @@ fn video(sh: &Shared) -> Result<(), String> {
             full = None;
             has_image = false;
             pipe = Pipeline::build(None, &wanted, sh)?;
-            held = None;
             sent_header = Default::default();
             continue;
         }
