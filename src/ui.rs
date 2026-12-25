@@ -29,9 +29,42 @@ const THEMES: [(&str, &str, [f32; 3]); 5] = [
     ("Verde Floresta", "Forest green", [0.20, 0.85, 0.36]),
 ];
 
+/// Vidro de cada tema: brilho, e as duas cores dos botões principais (texto branco se lê nelas).
+const GLASS: [[[u8; 3]; 3]; 5] = [
+    [[214, 217, 226], [75, 77, 87], [102, 105, 116]],
+    [[255, 128, 135], [160, 16, 24], [207, 42, 52]],
+    [[134, 164, 255], [27, 54, 180], [61, 98, 230]],
+    [[211, 155, 255], [106, 36, 184], [154, 74, 222]],
+    [[139, 230, 164], [23, 103, 47], [34, 112, 60]],
+];
+
+/// Tudo que muda de cor com o tema: a luz do fundo e as três cores do vidro.
+type Look = [f32; 12];
+
+fn look(theme: usize) -> Look {
+    std::array::from_fn(|i| match i {
+        0..3 => THEMES[theme].2[i],
+        _ => GLASS[theme][i / 3 - 1][i % 3] as f32 / 255.0,
+    })
+}
+
 thread_local! {
-    /// Cor em uso (muda aos poucos ao trocar de tema).
-    static TINT: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([1.0; 3]) };
+    /// Cores em uso (mudam aos poucos ao trocar de tema).
+    static LOOK: std::cell::Cell<Look> = const { std::cell::Cell::new([1.0; 12]) };
+    /// Texturas do vidro: o reflexo e a passagem de uma cor para a outra.
+    static SHEEN: std::cell::Cell<[TextureId; 2]> = const { std::cell::Cell::new([TextureId::Managed(0); 2]) };
+}
+
+fn tint() -> [f32; 3] {
+    let l = LOOK.get();
+    [l[0], l[1], l[2]]
+}
+
+/// Cor do vidro no tema: 0 = brilho, 1 e 2 = botão principal.
+fn accent(i: usize) -> Color32 {
+    let l = LOOK.get();
+    let [r, g, b] = std::array::from_fn(|c| (l[3 + i * 3 + c] * 255.0) as u8);
+    Color32::from_rgb(r, g, b)
 }
 
 /// Um tom da luz do fundo.
@@ -42,7 +75,7 @@ fn glow_tone(v: f32, tint: [f32; 3]) -> Color32 {
 
 /// Cinza dos cartões (`b` = azul) com um toque da cor do tema.
 fn shade(v: u8, b: u8) -> Color32 {
-    let k = TINT.get().map(|k| 0.45 + 0.55 * k);
+    let k = tint().map(|k| 0.45 + 0.55 * k);
     Color32::from_rgb((v as f32 * k[0]) as u8, (v as f32 * k[1]) as u8, (b as f32 * k[2]) as u8)
 }
 
@@ -110,10 +143,13 @@ pub struct App {
     screens: Vec<Source>,
     windows: Vec<Source>,
     gpus: Vec<gfx::Adapter>,
-    textures: HashMap<Target, TextureHandle>,
+    /// Prévia de cada fonte e a cópia borrada dela.
+    textures: HashMap<Target, [TextureHandle; 2]>,
     born: Instant,
     mark: TextureHandle,
     shade: TextureHandle,
+    /// Só segura as texturas do vidro (os números delas ficam em SHEEN).
+    _sheen: [TextureHandle; 2],
     glow: Glow,
     glow_tex: TextureHandle,
     glow_last: Instant,
@@ -172,6 +208,54 @@ fn load_shade(ctx: &Context) -> TextureHandle {
     ctx.load_texture("sombra", ColorImage::new([1, 64], px), TextureOptions::LINEAR)
 }
 
+/// Reflexo do vidro (claro em cima, some no meio, volta de leve embaixo) e a passagem de cor.
+fn load_sheen(ctx: &Context) -> [TextureHandle; 2] {
+    let sheen = (0..32 * 32)
+        .map(|i| {
+            let k = 0.88 * (i / 32) as f32 / 31.0 + 0.12 * (i % 32) as f32 / 31.0;
+            white(if k < 0.5 { 0.085 - 0.13 * k } else { 0.02 + 0.04 * (k - 0.5) })
+        })
+        .collect();
+    let ramp = (0..32).map(|x| white(x as f32 / 31.0)).collect();
+    [
+        ctx.load_texture("reflexo", ColorImage::new([32, 32], sheen), TextureOptions::LINEAR),
+        ctx.load_texture("passagem", ColorImage::new([32, 1], ramp), TextureOptions::LINEAR),
+    ]
+}
+
+/// Cópia minúscula e borrada da prévia: é o fundo embaçado do vidro sobre a imagem.
+fn blurred(img: &ColorImage) -> ColorImage {
+    const N: [usize; 2] = [24, 14];
+    let [w, h] = img.resolution();
+    let at = |i: usize, n: usize, full: usize| (i * full / n)..((i + 1) * full / n).max(i * full / n + 1).min(full);
+    let small: Vec<[u32; 3]> = (0..N[0] * N[1])
+        .map(|i| {
+            let (mut s, mut n) = ([0u32; 3], 0);
+            for y in at(i / N[0], N[1], h).step_by(3) {
+                for x in at(i % N[0], N[0], w).step_by(3) {
+                    let c = img.pixels()[y * w + x];
+                    s = [s[0] + c.r() as u32, s[1] + c.g() as u32, s[2] + c.b() as u32];
+                    n += 1;
+                }
+            }
+            s.map(|v| v / n.max(1))
+        })
+        .collect();
+    let px = (0..N[0] * N[1])
+        .map(|i| {
+            let (x, y) = ((i % N[0]) as i32, (i / N[0]) as i32);
+            let mut s = [0u32; 3];
+            for (dx, dy) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b))) {
+                let q = (y + dy).clamp(0, N[1] as i32 - 1) as usize * N[0] + (x + dx).clamp(0, N[0] as i32 - 1) as usize;
+                s = std::array::from_fn(|c| s[c] + small[q][c]);
+            }
+            let [r, g, b] = s.map(|v| (v / 9) as u8);
+            Color32::from_rgb(r, g, b)
+        })
+        .collect();
+    ColorImage::new(N, px)
+}
+
 const FULL_UV: Rect = Rect { min: pos2(0.0, 0.0), max: pos2(1.0, 1.0) };
 
 /// Fundo: luz na cor do tema que passeia pelo topo. São só umas centenas de pontos coloridos;
@@ -194,7 +278,7 @@ impl Glow {
         let px = (0..N[0] * N[1])
             .map(|i| {
                 let k = vec2((i % N[0]) as f32 / (N[0] - 1) as f32, (i / N[0]) as f32 / (N[1] - 1) as f32);
-                glow_tone(self.color(self.area.min + k * self.area.size()), TINT.get())
+                glow_tone(self.color(self.area.min + k * self.area.size()), tint())
             })
             .collect();
         tex.set_partial([0, 0], ColorImage::new(N, px), TextureOptions::LINEAR);
@@ -225,7 +309,7 @@ impl Glow {
             for i in 0..=nx {
                 let k = vec2(i as f32 / nx as f32, j as f32 / ny as f32);
                 let q = r.min + k * r.size();
-                m.colored_vertex(q, glow_tone(self.color(q), TINT.get()).gamma_multiply(top + (bottom - top) * k.y));
+                m.colored_vertex(q, glow_tone(self.color(q), tint()).gamma_multiply(top + (bottom - top) * k.y));
             }
         }
         for j in 0..ny {
@@ -296,6 +380,8 @@ impl App {
         let (l, a, ctx) = (lists.clone(), active.clone(), cc.egui_ctx.clone());
         std::thread::spawn(move || scan(&l, &a, &ctx));
 
+        let sheen = load_sheen(&cc.egui_ctx);
+        SHEEN.set([sheen[0].id(), sheen[1].id()]);
         let v = update::VERSION;
         let mut app = Self {
             lists,
@@ -307,6 +393,7 @@ impl App {
             born: Instant::now(),
             mark: load_mark(&cc.egui_ctx),
             shade: load_shade(&cc.egui_ctx),
+            _sheen: sheen,
             glow: Glow { area: Rect::ZERO, t: 0.0 },
             glow_tex: cc.egui_ctx.load_texture("fundo", ColorImage::filled([30, 22], BG), TextureOptions::LINEAR),
             glow_last: Instant::now(),
@@ -332,7 +419,7 @@ impl App {
             link_since: None,
         };
         app.load();
-        TINT.set(THEMES[app.theme].2);
+        LOOK.set(look(app.theme));
         app
     }
 
@@ -458,11 +545,15 @@ impl App {
         }
         for (t, px) in shots {
             let img = ColorImage::from_rgba_unmultiplied([THUMB.0 as usize, THUMB.1 as usize], &px);
+            let soft = blurred(&img);
             match self.textures.get_mut(&t) {
-                Some(h) => h.set(img, SMOOTH),
+                Some([h, b]) => {
+                    h.set(img, SMOOTH);
+                    b.set(soft, TextureOptions::LINEAR);
+                }
                 None => {
                     let h = ctx.load_texture("previa", img, SMOOTH);
-                    self.textures.insert(t, h);
+                    self.textures.insert(t, [h, ctx.load_texture("previa-borrada", soft, TextureOptions::LINEAR)]);
                 }
             }
         }
@@ -706,10 +797,82 @@ fn focus_ring(p: &Painter, t: &Touch, rect: Rect, radius: f32) {
     }
 }
 
+/// Faixa que acompanha a borda por dentro, de `rings.0` a `rings.n` pontos, com cor por altura.
+fn ring(p: &Painter, r: Rect, radius: f32, rings: &[(f32, f32)], color: impl Fn(f32) -> Color32) {
+    const N: u32 = 6;
+    let radius = radius.min(r.width() / 2.0).min(r.height() / 2.0);
+    let mut m = Mesh::default();
+    let core = r.shrink(radius);
+    let corners = [core.right_bottom(), core.left_bottom(), core.left_top(), core.right_top()];
+    for (q, c) in corners.into_iter().enumerate() {
+        for i in 0..=N {
+            let a = (q as f32 + i as f32 / N as f32) * std::f32::consts::FRAC_PI_2;
+            for &(d, k) in rings {
+                let v = c + vec2(a.cos(), a.sin()) * (radius - d);
+                m.colored_vertex(v, color(((v.y - r.min.y) / r.height()).clamp(0.0, 1.0)).gamma_multiply(k));
+            }
+        }
+    }
+    let (n, total) = (rings.len() as u32, 4 * (N + 1));
+    for i in 0..total {
+        for j in 0..n - 1 {
+            let (a, b) = (i * n + j, (i + 1) % total * n + j);
+            m.add_triangle(a, a + 1, b);
+            m.add_triangle(b, a + 1, b + 1);
+        }
+    }
+    p.add(m);
+}
+
+/// Vidro: reflexo, brilho na cor do tema por dentro e borda mais clara em cima.
+/// `on` = 0 é translúcido; 1 é o botão principal, cheio e com luz em volta.
+fn glass(p: &Painter, r: Rect, radius: f32, hover: f32, on: f32) {
+    glass_in(p, r, radius, hover, on, [accent(0), accent(1), accent(2)]);
+}
+
+fn glass_in(p: &Painter, r: Rect, radius: f32, hover: f32, on: f32, [light, from, to]: [Color32; 3]) {
+    let round = CornerRadius::same(radius.min(r.height() / 2.0) as u8);
+    let [sheen, ramp] = SHEEN.get();
+    let shadow = |y, blur, color| Shadow { offset: [0, y], blur, spread: 0, color }.as_shape(r, round);
+    p.add(shadow(5, 16, black(0.26)));
+    if on > 0.0 {
+        p.add(shadow(0, 20, light.gamma_multiply((0.16 + 0.08 * hover) * on)));
+        p.rect_filled(r, round, from.gamma_multiply(on));
+        p.add(RectShape::filled(r, round, to.gamma_multiply(on)).with_texture(ramp, FULL_UV));
+    }
+    p.rect_filled(r, round, white(0.05 * hover));
+    p.add(RectShape::filled(r, round, Color32::WHITE).with_texture(sheen, FULL_UV));
+    let inner = light.gamma_multiply(0.06 + 0.08 * on + 0.06 * hover);
+    ring(p, r, radius, &[(0.5, 1.0), (4.0, 0.5), (radius.min(15.0), 0.0)], |_| inner);
+    let (top, bottom) = (white(0.24 + 0.12 * on), mix(white(0.10), light, 0.10 + 0.22 * on.max(hover * 0.6)));
+    ring(p, r, radius, &[(-0.5, 0.0), (0.5, 1.0), (1.5, 0.0)], |y| top.lerp_to_gamma(bottom, y.sqrt()));
+}
+
+/// Fundo embaçado para o vidro que fica em cima da imagem do destaque.
+#[derive(Clone, Copy)]
+struct Frost {
+    tex: Option<TextureId>,
+    area: Rect,
+    uv: Rect,
+    fade: f32,
+}
+
+impl Frost {
+    fn paint(&self, p: &Painter, r: Rect, radius: f32) {
+        let Some(tex) = self.tex else { return };
+        let at = |q: Pos2| self.uv.min + (q - self.area.min) / self.area.size() * self.uv.size();
+        // A mesma sombra que escurece a imagem embaixo (veja `load_shade` e `hero`).
+        let y = (1.45 * (r.center().y - self.area.min.y) / self.area.height() - 0.45).clamp(0.0, 1.0);
+        let light = (0.56 * (1.0 - 0.96 * y.powf(0.8)) * 255.0) as u8;
+        let tone = Color32::from_gray(light).gamma_multiply(self.fade);
+        p.add(RectShape::filled(r, radius, tone).with_texture(tex, Rect::from_min_max(at(r.min), at(r.max))));
+    }
+}
+
 struct Pill<'a> {
     text: &'a str,
     icon: Option<Icon>,
-    /// 0 = vidro escuro, 1 = branco cheio.
+    /// Falso = vidro translúcido; verdadeiro = vidro cheio, na cor do tema.
     on: bool,
     h: f32,
     font: f32,
@@ -726,14 +889,8 @@ fn pill(ui: &Ui, p: &Painter, min: Pos2, id: impl std::hash::Hash + std::fmt::De
     let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("ligado", id)), b.on, 0.22));
     let (hover, press) = if enabled { (t.hover, t.press) } else { (0.0, 0.0) };
     let r = rect.shrink2(vec2(rect.width() * 0.02, rect.height() * 0.05) * press);
-    let glass = mix(shade(28, 30), shade(48, 51), hover);
-    let mut fill = mix(glass, mix(Color32::WHITE, Color32::from_rgb(222, 222, 226), hover), on);
-    let mut ink = mix(INK, Color32::from_rgb(8, 8, 8), on);
-    if !enabled {
-        fill = shade(30, 32);
-        ink = Color32::from_rgb(110, 110, 116);
-    }
-    p.rect(r, b.h / 2.0, fill, Stroke::new(1.0, white(0.09 * (1.0 - on))), StrokeKind::Inside);
+    let ink = if enabled { mix(INK, Color32::WHITE, on) } else { Color32::from_rgb(150, 150, 156) };
+    glass(p, r, b.h / 2.0, hover, if enabled { on } else { 0.0 });
     focus_ring(p, &t, r, b.h / 2.0);
     let mut x = r.min.x + b.h * 0.45;
     if let Some(i) = b.icon {
@@ -777,11 +934,12 @@ fn flag(p: &Painter, c: Pos2, usa: bool) {
 }
 
 /// Etiqueta sem clique.
-fn tag(p: &Painter, min: Pos2, text: &str, dot: Option<Color32>) -> Rect {
+fn tag(p: &Painter, min: Pos2, text: &str, dot: Option<Color32>, back: Frost) -> Rect {
     let g = p.layout_no_wrap(text.into(), bold(13.0), INK);
     let extra = if dot.is_some() { 15.0 } else { 0.0 };
     let r = Rect::from_min_size(min, vec2(g.size().x + 28.0 + extra, 32.0));
-    p.rect(r, 16.0, Color32::from_rgba_unmultiplied(16, 16, 17, 225), Stroke::new(1.0, white(0.1)), StrokeKind::Inside);
+    back.paint(p, r, 16.0);
+    glass(p, r, 16.0, 0.0, 0.0);
     if let Some(c) = dot {
         p.circle_filled(pos2(r.min.x + 18.0, r.center().y), 4.0, c);
     }
@@ -791,10 +949,14 @@ fn tag(p: &Painter, min: Pos2, text: &str, dot: Option<Color32>) -> Rect {
 
 /// Imagem com cantos arredondados, cortada para preencher (`zoom` > 1 aproxima).
 fn picture(p: &Painter, r: Rect, radius: u8, tex: &TextureHandle, zoom: f32, tint: Color32) {
+    p.add(RectShape::filled(r, radius, tint).with_texture(tex.id(), cover(r, zoom)));
+}
+
+/// Pedaço da imagem que preenche `r` sem esticar.
+fn cover(r: Rect, zoom: f32) -> Rect {
     let (img, dst) = (THUMB.0 as f32 / THUMB.1 as f32, r.width() / r.height());
     let size = if dst > img { vec2(1.0, img / dst) } else { vec2(dst / img, 1.0) } / zoom;
-    let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
-    p.add(RectShape::filled(r, radius, tint).with_texture(tex.id(), uv));
+    Rect::from_center_size(pos2(0.5, 0.5), size)
 }
 
 // ---------------------------------------------------------------- telas
@@ -829,12 +991,12 @@ impl eframe::App for App {
             self.glow.t += dt.min(0.1) * Glow::SPEED;
             ctx.request_repaint_after(Glow::FRAME);
         }
-        let (now, goal) = (TINT.get(), THEMES[self.theme].2);
+        let (now, goal) = (LOOK.get(), look(self.theme));
         if now != goal {
             // Troca suave de cor, em uns 0,4 s.
             let k = (dt.min(0.1) * 9.0).min(1.0);
-            let near = (0..3).all(|i| (goal[i] - now[i]).abs() < 0.01);
-            TINT.set(if near { goal } else { std::array::from_fn(|i| now[i] + (goal[i] - now[i]) * k) });
+            let near = (0..12).all(|i| (goal[i] - now[i]).abs() < 0.01);
+            LOOK.set(if near { goal } else { std::array::from_fn(|i| now[i] + (goal[i] - now[i]) * k) });
             ctx.request_repaint();
         }
         self.glow.area = full;
@@ -999,8 +1161,8 @@ impl App {
         let idx = items.iter().position(|i| i.0 == self.page).unwrap();
         let y = ui.ctx().animate_value_with_time(Id::unique("nav"), idx as f32 * 56.0, 0.18);
         let sel = Rect::from_min_size(pos2(x, top + y), vec2(area.width() - 34.0, 50.0));
-        p.rect(sel, 14.0, shade(24, 26), Stroke::new(1.0, white(0.05)), StrokeKind::Inside);
-        p.rect_filled(Rect::from_min_size(sel.min + vec2(0.0, 14.0), vec2(3.0, 22.0)), 1.5, INK);
+        p.rect_filled(sel, 16.0, black(0.22));
+        glass(&p, sel, 16.0, 0.6, 0.0);
         for (i, (page, icon, text, info)) in items.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(x, top + i as f32 * 56.0), sel.size());
             let t = touch(ui, r, ("nav", i), text, page == self.page);
@@ -1010,7 +1172,7 @@ impl App {
             paint_icon(&p, pos2(r.min.x + 32.0 + dx, r.center().y), icon, 18.0, ink);
             p.text(pos2(r.min.x + 60.0 + dx, r.center().y), Align2::LEFT_CENTER, text, bold(15.5), ink);
             p.text(pos2(r.max.x - 14.0, r.center().y), Align2::RIGHT_CENTER, info, body(13.0), SOFT);
-            focus_ring(&p, &t, r, 14.0);
+            focus_ring(&p, &t, r, 16.0);
             if t.r.clicked() {
                 self.go(page);
             }
@@ -1026,6 +1188,9 @@ impl App {
             let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("tema-on", i)), i == self.theme, 0.2));
             let r = 12.0 + t.hover - t.press;
             p.circle(c, r, if i == 0 { Color32::from_gray(16) } else { glow_tone(118.0, tint) }, Stroke::new(1.0, white(0.3)));
+            let dot = Rect::from_center_size(c, Vec2::splat(r * 2.0));
+            p.add(RectShape::filled(dot, r, Color32::WHITE).with_texture(SHEEN.get()[0], FULL_UV));
+            ring(&p, dot, r, &[(-0.5, 0.0), (0.5, 1.0), (1.5, 0.0)], |y| white(0.36 - 0.16 * y));
             p.circle_stroke(c, r + 4.0, Stroke::new(2.0, white(on)));
             focus_ring(&p, &t, Rect::from_center_size(c, Vec2::splat(34.0)), 17.0);
             if t.r.hovered() {
@@ -1049,23 +1214,26 @@ impl App {
         let ready = self.source.is_some() && self.device.is_some();
         let name = if live.is_some() { tr("Parar transmissão", "Stop streaming") } else { tr("Transmitir", "Go live") };
         let t = touch(ui, card, "cartao", name, live.is_some());
-        let fill = mix(shade(17, 18), shade(29, 31), t.hover);
-        p.rect(card, 22.0, fill, Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+        glass(&p, card, 22.0, t.hover, 0.0);
         focus_ring(&p, &t, card, 22.0);
         let (small, big) = match &live {
             Some(time) => (msg!("No ar há {time}", "Live for {time}").to_string(), tr("Parar", "Stop")),
             None if ready => (tr("Tudo pronto", "All set").into(), tr("Transmitir", "Go live")),
             None => (tr("Falta escolher", "Still to pick").into(), tr("Aplicativo", "An app")),
         };
-        p.text(card.min + vec2(20.0, 28.0), Align2::LEFT_CENTER, small, body(13.5), DIM);
+        p.text(card.min + vec2(20.0, 28.0), Align2::LEFT_CENTER, small, body(13.5), SOFT);
         p.text(card.min + vec2(20.0, 50.0), Align2::LEFT_CENTER, big, head(16.5), INK);
         let c = pos2(card.max.x - 38.0, card.center().y);
         let radius = 21.0 + t.hover * 1.5 - t.press * 2.0;
-        p.circle_filled(c, radius, if live.is_some() { LIVE } else { white(if ready { 1.0 } else { 0.25 }) });
+        let ball = Rect::from_center_size(c, Vec2::splat(radius * 2.0));
         if live.is_some() {
+            // Parar é vermelho em todos os temas, para ser fácil de achar.
+            let red = [Color32::from_rgb(255, 156, 148), Color32::from_rgb(214, 44, 34), Color32::from_rgb(236, 62, 50)];
+            glass_in(&p, ball, radius, t.hover, 1.0, red);
             paint_icon(&p, c, Icon::Stop, 18.0, Color32::WHITE);
         } else {
-            paint_icon(&p, c, Icon::Play, 16.0, BG);
+            glass(&p, ball, radius, t.hover, ready as u8 as f32);
+            paint_icon(&p, c, Icon::Play, 16.0, white(if ready { 1.0 } else { 0.5 }));
         }
         if t.r.clicked() {
             self.main_action(ready);
@@ -1082,7 +1250,9 @@ impl App {
         let area = Rect::from_min_size(full.max - vec2(24.0, 22.0) - size, size);
         // Segura o clique que cairia no cartão de baixo.
         ui.interact(area, Id::unique("idioma"), Sense::click());
-        p.rect(area, 20.0, shade(20, 22), Stroke::new(1.0, white(0.12)), StrokeKind::Inside);
+        // Quase opaco por trás: a lista passa por baixo.
+        p.rect_filled(area, 20.0, shade(20, 22).gamma_multiply(0.94));
+        glass(p, area, 20.0, 0.0, 0.0);
         let mut x = area.min.x + 4.0;
         for (i, (name, en)) in names.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(x, area.min.y + 4.0), vec2(wide[i], 32.0));
@@ -1090,10 +1260,16 @@ impl App {
             let on = lang::english() == en;
             let t = touch(ui, r, ("idioma", i), name, on);
             let k = ease(ui.ctx().animate_bool_with_time(Id::unique(("idioma-on", i)), on, 0.2));
-            p.rect_filled(r, 16.0, mix(white(0.07 * t.hover), Color32::WHITE, k));
+            if k > 0.0 {
+                let mut p = p.clone();
+                p.multiply_opacity(k);
+                glass(&p, r, 16.0, t.hover, 1.0);
+            } else {
+                p.rect_filled(r, 16.0, white(0.07 * t.hover));
+            }
             focus_ring(p, &t, r, 16.0);
             flag(p, pos2(r.min.x + 23.0, r.center().y), en);
-            p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, name, bold(13.0), mix(SOFT, BG, k));
+            p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, name, bold(13.0), mix(SOFT, Color32::WHITE, k));
             if t.r.clicked() && !on {
                 lang::set(en);
                 self.save();
@@ -1120,9 +1296,7 @@ impl App {
         let t_in = ease(ui.ctx().animate_bool_with_time(Id::unique("atualizar-surge"), true, 0.4));
         let mut p = p.clone();
         p.multiply_opacity(t_in);
-        let fill = mix(Color32::from_rgb(244, 244, 245), Color32::from_rgb(220, 220, 224), t.hover);
-        let (fill, ink) = if done.is_some() { (shade(34, 36), INK) } else { (fill, BG) };
-        p.rect(r, 18.0, fill, Stroke::new(1.0, white(0.09)), StrokeKind::Inside);
+        glass(&p, r, 18.0, t.hover, done.is_none() as u8 as f32);
         if let Some(k) = done {
             let k = ui.ctx().animate_value_with_time(Id::unique("baixando"), k, 0.15);
             let bar = Rect::from_min_max(pos2(r.min.x + 18.0, r.max.y - 9.0), pos2(r.max.x - 18.0, r.max.y - 6.0));
@@ -1130,8 +1304,8 @@ impl App {
             p.rect_filled(Rect::from_min_max(bar.min, pos2(bar.min.x + bar.width() * k, bar.max.y)), 1.5, INK);
         }
         focus_ring(&p, &t, r, 18.0);
-        paint_icon(&p, pos2(r.min.x + 28.0, r.center().y), Icon::Down, 15.0, ink);
-        p.text(pos2(r.min.x + 48.0, r.center().y), Align2::LEFT_CENTER, &text, bold(14.5), ink);
+        paint_icon(&p, pos2(r.min.x + 28.0, r.center().y), Icon::Down, 15.0, Color32::WHITE);
+        p.text(pos2(r.min.x + 48.0, r.center().y), Align2::LEFT_CENTER, &text, bold(14.5), Color32::WHITE);
         if t.r.clicked() && done.is_none() {
             if self.session.is_some() {
                 self.toast = Some((Instant::now(), msg!("Pare a transmissão para atualizar: o programa precisa reabrir.", "Stop streaming to update: the app has to reopen.")));
@@ -1159,15 +1333,19 @@ impl App {
         let hero = Rect::from_min_size(inner.min, vec2(inner.width(), hero_h));
         self.hero(ui, hero);
 
-        let below = Rect::from_min_max(pos2(inner.min.x, hero.max.y + 6.0), inner.max);
+        // Folga dos lados para a luz em volta dos botões não ser cortada.
+        const SIDE: i8 = 12;
+        let below = Rect::from_min_max(pos2(inner.min.x - SIDE as f32, hero.max.y + 6.0), inner.max + vec2(SIDE as f32, 0.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(below).id_salt("conteudo"));
         ScrollArea::vertical()
             .id_salt(self.page as u8)
             .auto_shrink(false)
-            .show(&mut child, |ui| match self.page {
-                Page::Source => self.sources(ui),
-                Page::Quality => self.qualities(ui),
-                Page::Device => self.devices(ui),
+            .show(&mut child, |ui| {
+                Frame::new().inner_margin(Margin::symmetric(SIDE, 0)).show(ui, |ui| match self.page {
+                    Page::Source => self.sources(ui),
+                    Page::Quality => self.qualities(ui),
+                    Page::Device => self.devices(ui),
+                })
             });
         // A lista some suavemente ao passar por baixo do destaque.
         let edge = Rect::from_min_size(below.min, vec2(below.width(), 14.0));
@@ -1186,7 +1364,8 @@ impl App {
         let target = self.source.as_ref().map(|s| s.target);
         let tex = target.and_then(|t| self.textures.get(&t));
         let fade = ui.ctx().animate_bool_with_time(Id::unique(("destaque", target)), tex.is_some(), 0.35);
-        if let Some(tex) = tex {
+        let back = Frost { tex: tex.map(|t| t[1].id()), area: r, uv: cover(r, 1.0), fade };
+        if let Some([tex, _]) = tex {
             picture(&p, r, 28, tex, 1.0 + (1.0 - ease(fade)) * 0.06, white(fade));
         }
         p.rect_filled(r, 28.0, black(0.2));
@@ -1209,7 +1388,7 @@ impl App {
             let mut put = |text: String, dot: Option<Color32>| {
                 let w = p.layout_no_wrap(text.clone(), bold(13.0), INK).size().x + 28.0 + if dot.is_some() { 15.0 } else { 0.0 };
                 right -= w;
-                tag(&p, pos2(right, y + 2.0), &text, dot);
+                tag(&p, pos2(right, y + 2.0), &text, dot, back);
                 right -= 8.0;
             };
             if on_air && *viewers > 0 && r.width() > 760.0 {
@@ -1248,31 +1427,33 @@ impl App {
                 };
                 let mut x = r.min.x + pad;
                 if !note.is_empty() {
-                    x = tag(&p, pos2(x, by + 5.0), note, None).max.x + 8.0;
+                    x = tag(&p, pos2(x, by + 5.0), note, None, back).max.x + 8.0;
                 }
                 if x + 130.0 < r.max.x - pad - w {
-                    tag(&p, pos2(x, by + 5.0), &self.quality_name(), None);
+                    tag(&p, pos2(x, by + 5.0), &self.quality_name(), None, back);
                 }
             }
             Some((st, _)) => {
                 let stop = Pill { text: tr("Parar", "Stop"), icon: Some(Icon::Stop), on: false, h: 46.0, font: 15.0 };
                 let w = pill_width(&p, &stop);
+                back.paint(&p, Rect::from_min_size(pos2(r.max.x - pad - w, by - 2.0), vec2(w, stop.h)), 23.0);
                 let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "parar", stop, true);
                 if resp.clicked() {
                     self.stop();
                     return;
                 }
-                self.link_box(ui, &p, Rect::from_min_max(pos2(r.min.x + pad, by - 2.0), pos2(r.max.x - pad - w - 10.0, by + 44.0)), st);
+                self.link_box(ui, &p, Rect::from_min_max(pos2(r.min.x + pad, by - 2.0), pos2(r.max.x - pad - w - 10.0, by + 44.0)), st, back);
             }
         }
     }
 
-    fn link_box(&mut self, ui: &Ui, p: &Painter, area: Rect, st: &engine::Status) {
+    fn link_box(&mut self, ui: &Ui, p: &Painter, area: Rect, st: &engine::Status, back: Frost) {
         let Some(link) = &st.link else {
             // Quadradinhos de progresso enquanto o link é criado e testado.
             let t = self.born.elapsed().as_secs_f32();
             let r = Rect::from_min_size(area.min, vec2(area.width().min(300.0), area.height()));
-            p.rect(r, 23.0, shade(20, 22), Stroke::new(1.0, white(0.1)), StrokeKind::Inside);
+            back.paint(p, r, 23.0);
+            glass(p, r, 23.0, 0.0, 0.0);
             if st.error.is_none() {
                 for i in 0..4 {
                     let a = ((t * 5.0 - i as f32 * 0.7).sin() * 0.5 + 0.5).powi(2);
@@ -1302,7 +1483,8 @@ impl App {
         let shown = link.trim_start_matches("https://");
         let tw = p.layout_no_wrap(shown.into(), bold(16.0), INK).size().x;
         let r = Rect::from_min_size(area.min, vec2((tw + bw + 44.0).min(area.width()) * (0.7 + 0.3 * k), area.height()));
-        p.rect(r, 23.0, shade(20, 22), Stroke::new(1.0, white(0.14)), StrokeKind::Inside);
+        back.paint(p, r, 23.0);
+        glass(p, r, 23.0, 0.0, 0.0);
         label(p, pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, shown, bold(16.0), white(k), r.width() - bw - 40.0);
         let (resp, _) = pill(ui, p, pos2(r.max.x - bw - 4.0, r.min.y + 4.0), "copiar", b, true);
         if resp.clicked() {
@@ -1399,7 +1581,7 @@ impl App {
             p.rect_filled(img, 16.0, shade(17, 18));
             let has = app.textures.get(&s.target);
             let shown = ui.ctx().animate_bool_with_time(Id::unique(("foto", s.target)), has.is_some(), 0.35);
-            if let Some(tex) = has {
+            if let Some([tex, _]) = has {
                 let light = 0.86 + 0.14 * t.hover.max(sel);
                 let tint = Color32::WHITE.linear_multiply(shown);
                 picture(p, img, 16, tex, 1.0 + 0.05 * t.hover, mix(Color32::TRANSPARENT, tint, light));
@@ -1407,12 +1589,12 @@ impl App {
             if s.minimized {
                 p.text(img.center(), Align2::CENTER_CENTER, tr("Minimizada", "Minimized"), bold(13.5), DIM);
             }
-            let edge = mix(white(0.07 + 0.12 * t.hover), Color32::WHITE, sel);
+            let edge = mix(white(0.07 + 0.12 * t.hover), mix(accent(0), Color32::WHITE, 0.3), sel);
             p.rect_stroke(img, 16.0, Stroke::new(1.0 + 1.2 * sel, edge), StrokeKind::Inside);
             if sel > 0.0 {
                 let c = img.right_top() + vec2(-22.0, 22.0);
-                p.circle_filled(c, 12.0 * sel, Color32::WHITE);
-                paint_icon(p, c, Icon::Check, 12.0 * sel, BG);
+                glass(p, Rect::from_center_size(c, Vec2::splat(24.0 * sel)), 12.0 * sel, 0.0, 1.0);
+                paint_icon(p, c, Icon::Check, 12.0 * sel, Color32::WHITE);
             }
             focus_ring(p, &t, img, 16.0);
             let y = r.min.y + r.width() * 9.0 / 16.0 + 18.0;
@@ -1425,15 +1607,14 @@ impl App {
         ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
     }
 
-    /// Caixa de escolha: branca quando marcada, como os filtros do site de referência.
+    /// Caixa de escolha: vidro translúcido; cheio, na cor do tema, quando marcada.
     fn choice(ui: &Ui, p: &Painter, r: Rect, id: impl std::hash::Hash + std::fmt::Debug + Copy, on: bool, title: &str, sub: &str, note: &str) -> Response {
         let t = touch(ui, r, id, title, on);
         let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("caixa", id)), on, 0.24));
         let b = r.shrink(t.press * 3.0).translate(vec2(0.0, -2.0 * t.hover * (1.0 - t.press)));
-        let fill = mix(mix(shade(17, 18), shade(30, 32), t.hover), Color32::from_rgb(246, 246, 247), sel);
-        p.rect(b, 20.0, fill, Stroke::new(1.0, white(0.08 * (1.0 - sel))), StrokeKind::Inside);
+        glass(p, b, 20.0, t.hover, sel);
         focus_ring(p, &t, b, 20.0);
-        let (ink, dim) = (mix(INK, BG, sel), mix(DIM, Color32::from_rgb(84, 84, 90), sel));
+        let (ink, dim) = (mix(INK, Color32::WHITE, sel), mix(SOFT, INK, sel));
         let w = b.width() - 40.0;
         let g = fit(p, title, head(if title.len() > 9 { 17.0 } else { 27.0 }), ink, w - 20.0, 2);
         p.galley(b.min + vec2(20.0, 18.0), g, ink);
@@ -1441,8 +1622,8 @@ impl App {
         label(p, pos2(b.min.x + 20.0, b.max.y - 22.0), Align2::LEFT_CENTER, note, body(12.5), dim, w);
         if sel > 0.0 {
             let c = b.right_top() + vec2(-24.0, 24.0);
-            p.circle_filled(c, 11.0 * sel, BG);
-            paint_icon(p, c, Icon::Check, 11.0 * sel, Color32::WHITE);
+            p.circle_filled(c, 11.0 * sel, Color32::WHITE);
+            paint_icon(p, c, Icon::Check, 11.0 * sel, accent(1));
         }
         t.r
     }
@@ -1512,7 +1693,7 @@ impl App {
         let bar = |a: f32, b: f32| Rect::from_min_max(pos2(a, y - 2.5), pos2(b, y + 2.5));
         let kx = track.min.x + k * track.width();
         p.rect_filled(bar(track.min.x, track.max.x), 2.5, shade(44, 47));
-        p.rect_filled(bar(track.min.x, kx), 2.5, INK);
+        p.rect_filled(bar(track.min.x, kx), 2.5, accent(0));
         let grow = ui.ctx().animate_bool_with_time(id.with("g"), resp.hovered() || resp.dragged() || resp.has_focus(), 0.12);
         p.circle_filled(pos2(kx, y), 8.0 + 2.0 * grow, Color32::WHITE);
         let mut v = self.custom_fps;
@@ -1547,13 +1728,13 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
         let t = touch(ui, r, "cursor", tr("Mostrar o cursor do mouse", "Show the mouse cursor"), self.cursor);
         let p = ui.painter();
-        p.rect(r, 20.0, mix(shade(13, 14), shade(24, 26), t.hover), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+        glass(p, r, 20.0, t.hover, 0.0);
         focus_ring(p, &t, r, 20.0);
         p.text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, tr("Mostrar o cursor do mouse", "Show the mouse cursor"), bold(14.5), INK);
         let k = ease(ui.ctx().animate_bool_with_time(Id::unique("cursor-on"), self.cursor, 0.18));
         let sw = Rect::from_center_size(pos2(r.max.x - 44.0, r.center().y), vec2(46.0, 26.0));
-        p.rect_filled(sw, 13.0, mix(shade(52, 56), Color32::WHITE, k));
-        p.circle_filled(pos2(sw.min.x + 13.0 + 20.0 * k, sw.center().y), 9.5, mix(INK, BG, k));
+        glass(p, sw, 13.0, 0.0, k);
+        p.circle_filled(pos2(sw.min.x + 13.0 + 20.0 * k, sw.center().y), 9.5, INK);
         if t.r.clicked() {
             self.cursor = !self.cursor;
             self.apply();

@@ -14,7 +14,9 @@ document.documentElement.lang=saved||(/^pt/i.test(navigator.language)?'pt-BR':'e
 </script>
 <style>
 @font-face{font-family:Archivo;src:url(Archivo.ttf);font-weight:100 900;font-stretch:62% 125%;font-display:swap}
-:root{--ink:#f4f4f5;--soft:#d2d2d8;--dim:#a2a2ab;--line:rgba(255,255,255,.12);--card:rgba(13,13,14,.72)}
+:root{--ink:#f4f4f5;--soft:#d2d2d8;--dim:#a2a2ab;--line:rgba(255,255,255,.12);--card:rgba(13,13,14,.72);--a:#d6d9e2;--b:#4b4d57;--c2:#666974}
+@property --a{syntax:'<color>';inherits:true;initial-value:#d6d9e2}@property --b{syntax:'<color>';inherits:true;initial-value:#4b4d57}@property --c2{syntax:'<color>';inherits:true;initial-value:#666974}
+:root{transition:--a .45s,--b .45s,--c2 .45s}
 *{box-sizing:border-box}
 html{background:#050505;color:var(--ink);scroll-behavior:smooth}
 body{margin:0;font:400 17px/1.6 Archivo,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
@@ -43,7 +45,24 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 .btn svg{width:19px;height:19px}
 .go small{color:var(--soft);font-size:15px}
 .shot{position:relative;overflow:hidden;background:#050505;border-radius:22px;border:1px solid var(--line);box-shadow:0 40px 90px rgba(0,0,0,.55)}
-.shot canvas{position:absolute;inset:0;width:100%;height:100%}.shot img{position:relative;display:block;width:100%;height:auto}
+.shot canvas{position:absolute;inset:0;width:100%;height:100%}.shot{aspect-ratio:1475/975}
+.prog{position:absolute;left:0;top:0;width:1475px;height:975px;transform-origin:0 0;line-height:1.5}
+.prog>#print{position:absolute;inset:0}
+.prog b,.prog em,.prog h4,.prog .i,.prog s,.prog u,.prog .fl{position:absolute;white-space:nowrap;font-style:normal;text-decoration:none}
+.prog b{color:#fff;font-weight:640}.prog em{color:#e4e4ea;font-size:16px}
+.prog .i{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.prog s{width:11px;height:11px;border-radius:50%;background:#ff4a3d}.prog u{width:12px;height:12px;border-radius:4px;background:#fff}
+.prog h4{left:25px;top:14px;margin:0;font-size:36px;font-weight:740;font-stretch:125%;color:#fff}.prog .f{left:25px;top:111px;font-size:18px}.prog .m{left:25px;top:139px}
+.prog .fl{width:21px;height:15px;top:16px}
+/* vidro: borda clara em cima, brilho por dentro na cor do tema e o fundo embaçado atrás */
+.v,.btn,.lang,.lang button[aria-pressed=true]{border:1px solid rgba(255,255,255,.14);border-top-color:rgba(255,255,255,.25);background:linear-gradient(165deg,rgba(255,255,255,.09),rgba(255,255,255,.025) 48%,color-mix(in srgb,var(--a) 9%,transparent)),rgba(0,0,0,.24);box-shadow:inset 0 0 18px color-mix(in srgb,var(--a) 8%,transparent),0 12px 28px rgba(0,0,0,.34)}
+.v{position:absolute}
+.v.on{border-color:color-mix(in srgb,var(--a) 45%,transparent)}
+.v.go,.btn,.lang button[aria-pressed=true]{color:#fff;border-color:color-mix(in srgb,var(--a) 38%,transparent);border-top-color:rgba(255,255,255,.36);background:linear-gradient(160deg,rgba(255,255,255,.09),transparent 42%),linear-gradient(100deg,var(--b),var(--c2));box-shadow:inset 0 0 16px color-mix(in srgb,var(--a) 14%,transparent),0 0 26px color-mix(in srgb,var(--a) 18%,transparent),0 12px 26px rgba(0,0,0,.35)}
+.v.stop{background:linear-gradient(160deg,rgba(255,255,255,.12),transparent 50%),#e2362c;border-color:rgba(255,156,148,.5);box-shadow:inset 0 0 10px rgba(255,190,180,.18),0 0 18px rgba(255,74,61,.22)}
+.btn:hover{background:linear-gradient(100deg,var(--b),var(--c2))}
+.dots i{border-color:rgba(255,255,255,.35);background:linear-gradient(155deg,rgba(255,255,255,.2),transparent 55%),var(--c)}
+.v.f{backdrop-filter:blur(14px) saturate(1.4) brightness(.8)}
 .themes{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:22px 0 0;color:var(--soft);font-size:15px}
 .dots{display:flex;gap:4px}
 .dots button{width:44px;height:44px;border:0;background:none;padding:0;display:grid;place-content:center;cursor:pointer;border-radius:50%}
@@ -83,7 +102,20 @@ footer span:last-child{flex-basis:100%}
       </div>
     </div>
 
-    <div class="shot"><canvas id="luz2" width="30" height="22" aria-hidden="true"></canvas><img src="tela-recorte.png" width="1475" height="975" alt="BlayLive"></div>
+    <div class="shot"><canvas id="luz2" width="30" height="22" aria-hidden="true"></canvas><div class="prog" id="prog" role="img" aria-label="BlayLive"><img id="print" src="tela-recorte.png" width="1475" height="975" alt="">
+<div class="v on" style="left:24px;top:171px;width:292px;height:70px;border-radius:24px"><svg class="i" style="left:31px;top:23px" viewBox="0 0 24 24"><path d="M5.5 19a9.5 9.5 0 1 1 13 0M12 13l4-5"/></svg><b style="left:79px;top:20px;font-size:20px">Qualidade</b><em style="right:22px;top:23px">1080p</em></div>
+<div class="v f" style="left:1152px;top:55px;width:122px;height:40px;border-radius:20px"><s style="left:17px;top:14px"></s><b style="left:36px;top:9px;font-size:16px">AO VIVO</b></div>
+<div class="v f" style="left:1286px;top:55px;width:128px;height:40px;border-radius:20px"><b style="left:0;right:0;text-align:center;top:9px;font-size:16px">0 assistindo</b></div>
+<div class="v f" style="left:375px;top:363px;width:508px;height:60px;border-radius:30px"><b style="left:25px;top:15px;font-size:20px">live.blay.workers.dev/R6N8PS</b></div>
+<div class="v go" style="left:717px;top:368px;width:161px;height:50px;border-radius:25px"><svg class="i" style="left:19px;top:14px;width:21px;height:21px" viewBox="0 0 24 24"><path d="M15 9V4H4v11h5"/><circle cx="15" cy="15" r="6"/></svg><b style="left:50px;top:11px;font-size:17.5px">Copiar link</b></div>
+<div class="v f" style="left:1285px;top:363px;width:130px;height:60px;border-radius:30px"><u style="left:29px;top:24px"></u><b style="left:55px;top:16px;font-size:18.5px">Parar</b></div>
+<div class="v" style="left:345px;top:521px;width:260px;height:178px;border-radius:26px"><h4>720p</h4><b class="f">30 fps</b><em class="m">Usa 3 Mbps de upload</em></div>
+<div class="v go" style="left:623px;top:521px;width:260px;height:178px;border-radius:26px"><h4>1080p</h4><b class="f">60 fps</b><em class="m">Usa 8 Mbps de upload</em><svg class="i" style="right:16px;top:17px;width:28px;height:28px" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#fff" stroke="none"/><path d="M7.5 12.5l3 3 6-6.5" stroke="var(--b)" stroke-width="2.8"/></svg></div>
+<div class="v" style="left:900px;top:521px;width:260px;height:178px;border-radius:26px"><h4>1440p</h4><b class="f">120 fps</b><em class="m">Usa 20 Mbps de upload</em></div>
+<div class="v" style="left:1178px;top:521px;width:260px;height:178px;border-radius:26px"><h4>Custom</h4><b class="f">1080p · 60 fps</b><em class="m">Usa 8 Mbps de upload</em></div>
+<div class="v" style="left:28px;top:850px;width:285px;height:98px;border-radius:28px"><em style="left:25px;top:20px">No ar há 00:19</em><b style="left:25px;top:46px;font-size:21px;font-weight:740;font-stretch:125%">Parar</b><div class="v stop" style="right:20px;top:21px;width:56px;height:56px;border-radius:50%"><u style="left:20px;top:20px;width:14px;height:14px"></u></div></div>
+<div class="v" style="right:28px;bottom:27px;width:252px;height:48px;border-radius:24px"><img class="fl" src="eua.svg" alt="" style="left:145px"><b style="left:173px;top:12px;font-size:15px">English</b><div class="v go" style="left:4px;top:4px;width:128px;height:38px;border-radius:19px"><img class="fl" src="brasil.svg" alt="" style="left:13px;top:10px"><b style="left:42px;top:7px;font-size:15px">Português</b></div></div>
+</div></div>
     <div class="themes"><span lang="pt-BR">O programa tem cinco temas. Experimente aqui:</span><span lang="en">The app has five themes. Try them here:</span><div class="dots" id="dots"></div></div>
 
     <section>
@@ -131,8 +163,10 @@ langs.forEach(b=>b.onclick=()=>{keep('idioma',b.dataset.lang);speak(b.dataset.la
 
 // A mesma luz de fundo do programa (src/ui.rs): uma imagem de 30×22 que o navegador estica.
 const THEMES=[['Preto','Black',[1,1,1],'#101010'],['Vermelho','Red',[1.45,.16,.2],'#ab1318'],['Azul escuro','Dark blue',[.18,.36,1.3],'#152a99'],['Roxo','Purple',[.85,.28,1.45],'#6421ab'],['Verde Floresta','Forest green',[.2,.85,.36],'#18642a']];
+// Vidro de cada tema (as mesmas cores do programa): brilho e as duas cores dos botões principais.
+const GLASS=[['#d6d9e2','#4b4d57','#666974'],['#ff8087','#a01018','#cf2a34'],['#86a4ff','#1b36b4','#3d62e6'],['#d39bff','#6a24b8','#9a4ade'],['#8be6a4','#17672f','#22703c']];
 let theme=0,tint=[1,1,1];
-const dots=THEMES.map((t,i)=>{const b=document.createElement('button');b.innerHTML='<i style="--c:'+t[3]+'"></i>';b.onclick=()=>{theme=i;name();if(calm){tint=THEMES[i][2];draw(6)}};document.getElementById('dots').append(b);return b});
+const dots=THEMES.map((t,i)=>{const b=document.createElement('button');b.innerHTML='<i style="--c:'+t[3]+'"></i>';b.onclick=()=>{theme=i;name();['--a','--b','--c2'].forEach((v,k)=>root.style.setProperty(v,GLASS[i][k]));if(calm){tint=THEMES[i][2];draw(6)}};document.getElementById('dots').append(b);return b});
 function name(){dots.forEach((b,i)=>{b.setAttribute('aria-pressed',i===theme);b.setAttribute('aria-label',b.title=THEMES[i][root.lang==='en'?1:0])})}
 // luz2 fica atrás do print, que tem o fundo recortado: o tema vale para os dois.
 const [g,g2]=['luz','luz2'].map(i=>document.getElementById(i).getContext('2d')),img=g.createImageData(30,22),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -142,6 +176,8 @@ function draw(t){
     const x=i/29,y=j/21,v=5+92*blob(x,y,.34+.2*sin(t*.23),-.06+.1*cos(t*.31),.46,.52)+30*blob(x,y,.02+.1*cos(t*.19),.16+.16*sin(t*.27),.3,.42)+26*blob(x,y,.8+.16*sin(t*.17),.98+.1*cos(t*.21),.36,.3),o=(j*30+i)*4;
     for(let c=0;c<3;c++)img.data[o+c]=v*tint[c];img.data[o+3]=255}
   g.putImageData(img,0,0);g2.putImageData(img,0,0)}
+// O print tem tamanho fixo por dentro e encolhe para caber.
+const prog=document.getElementById('prog'),shot=prog.parentElement;new ResizeObserver(()=>prog.style.transform='scale('+shot.clientWidth/1475+')').observe(shot);
 speak(root.lang);draw(6);
 if(!calm)setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.3);draw(6+performance.now()/1000*3)},60);
 </script>
