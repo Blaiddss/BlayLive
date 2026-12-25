@@ -42,7 +42,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 .btn:hover{background:#dedee2}.btn:active{transform:scale(.98)}
 .btn svg{width:19px;height:19px}
 .go small{color:var(--soft);font-size:15px}
-.shot{display:block;width:100%;height:auto;border-radius:22px;border:1px solid var(--line);box-shadow:0 40px 90px rgba(0,0,0,.55)}
+.shot{position:relative;overflow:hidden;background:#050505;border-radius:22px;border:1px solid var(--line);box-shadow:0 40px 90px rgba(0,0,0,.55)}
+.shot canvas{position:absolute;inset:0;width:100%;height:100%}.shot img{position:relative;display:block;width:100%;height:auto}
 .themes{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:22px 0 0;color:var(--soft);font-size:15px}
 .dots{display:flex;gap:4px}
 .dots button{width:44px;height:44px;border:0;background:none;padding:0;display:grid;place-content:center;cursor:pointer;border-radius:50%}
@@ -82,7 +83,7 @@ footer span:last-child{flex-basis:100%}
       </div>
     </div>
 
-    <img class="shot" src="tela.png" width="1475" height="975" alt="BlayLive">
+    <div class="shot"><canvas id="luz2" width="30" height="22" aria-hidden="true"></canvas><img src="tela-recorte.png" width="1475" height="975" alt="BlayLive"></div>
     <div class="themes"><span lang="pt-BR">O programa tem cinco temas. Experimente aqui:</span><span lang="en">The app has five themes. Try them here:</span><div class="dots" id="dots"></div></div>
 
     <section>
@@ -133,13 +134,14 @@ const THEMES=[['Preto','Black',[1,1,1],'#101010'],['Vermelho','Red',[1.45,.16,.2
 let theme=0,tint=[1,1,1];
 const dots=THEMES.map((t,i)=>{const b=document.createElement('button');b.innerHTML='<i style="--c:'+t[3]+'"></i>';b.onclick=()=>{theme=i;name();if(calm){tint=THEMES[i][2];draw(6)}};document.getElementById('dots').append(b);return b});
 function name(){dots.forEach((b,i)=>{b.setAttribute('aria-pressed',i===theme);b.setAttribute('aria-label',b.title=THEMES[i][root.lang==='en'?1:0])})}
-const g=document.getElementById('luz').getContext('2d'),img=g.createImageData(30,22),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// luz2 fica atrás do print, que tem o fundo recortado: o tema vale para os dois.
+const [g,g2]=['luz','luz2'].map(i=>document.getElementById(i).getContext('2d')),img=g.createImageData(30,22),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 function draw(t){
   const {sin,cos,exp}=Math,blob=(x,y,cx,cy,rx,ry)=>exp(-(((x-cx)/rx)**2)-((y-cy)/ry)**2);
   for(let j=0;j<22;j++)for(let i=0;i<30;i++){
     const x=i/29,y=j/21,v=5+92*blob(x,y,.34+.2*sin(t*.23),-.06+.1*cos(t*.31),.46,.52)+30*blob(x,y,.02+.1*cos(t*.19),.16+.16*sin(t*.27),.3,.42)+26*blob(x,y,.8+.16*sin(t*.17),.98+.1*cos(t*.21),.36,.3),o=(j*30+i)*4;
     for(let c=0;c<3;c++)img.data[o+c]=v*tint[c];img.data[o+3]=255}
-  g.putImageData(img,0,0)}
+  g.putImageData(img,0,0);g2.putImageData(img,0,0)}
 speak(root.lang);draw(6);
 if(!calm)setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.3);draw(6+performance.now()/1000*3)},60);
 </script>
