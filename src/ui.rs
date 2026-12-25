@@ -153,7 +153,6 @@ pub struct App {
     glow: Glow,
     glow_tex: TextureHandle,
     glow_last: Instant,
-    moving: bool,
     theme: usize,
     page: Page,
     page_since: Instant,
@@ -323,15 +322,6 @@ impl Glow {
     }
 }
 
-/// O Windows está com "Efeitos de animação" ligado?
-fn animations_on() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::*;
-    let mut on = windows::core::BOOL(1);
-    unsafe {
-        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), Default::default());
-    }
-    on.as_bool()
-}
 fn config_path() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("BlayLive/config.txt"))
 }
@@ -397,7 +387,6 @@ impl App {
             glow: Glow { area: Rect::ZERO, t: 0.0 },
             glow_tex: cc.egui_ctx.load_texture("fundo", ColorImage::filled([30, 22], BG), TextureOptions::LINEAR),
             glow_last: Instant::now(),
-            moving: animations_on(),
             theme: 0,
             page: Page::Source,
             page_since: Instant::now() + Duration::from_millis(850),
@@ -987,7 +976,7 @@ impl eframe::App for App {
         // Só anda com a janela em uso: com um jogo na frente, para e não gasta nada.
         let dt = self.glow_last.elapsed().as_secs_f32();
         self.glow_last = Instant::now();
-        if seen && self.moving {
+        if seen {
             self.glow.t += dt.min(0.1) * Glow::SPEED;
             ctx.request_repaint_after(Glow::FRAME);
         }
