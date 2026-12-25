@@ -19,6 +19,32 @@ const DIM: Color32 = Color32::from_rgb(142, 142, 150);
 const SOFT: Color32 = Color32::from_rgb(216, 216, 221);
 const LIVE: Color32 = Color32::from_rgb(255, 68, 56);
 
+/// Cores do programa: quanto de vermelho, verde e azul a luz do fundo tem.
+const THEMES: [(&str, [f32; 3]); 5] = [
+    ("Preto", [1.0, 1.0, 1.0]),
+    ("Vermelho", [1.45, 0.16, 0.20]),
+    ("Azul escuro", [0.18, 0.36, 1.30]),
+    ("Roxo", [0.85, 0.28, 1.45]),
+    ("Verde Floresta", [0.20, 0.85, 0.36]),
+];
+
+thread_local! {
+    /// Cor em uso (muda aos poucos ao trocar de tema).
+    static TINT: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([1.0; 3]) };
+}
+
+/// Um tom da luz do fundo.
+fn glow_tone(v: f32, tint: [f32; 3]) -> Color32 {
+    let [r, g, b] = tint.map(|k| (v * k).min(255.0) as u8);
+    Color32::from_rgb(r, g, b)
+}
+
+/// Cinza dos cartões (`b` = azul) com um toque da cor do tema.
+fn shade(v: u8, b: u8) -> Color32 {
+    let k = TINT.get().map(|k| 0.45 + 0.55 * k);
+    Color32::from_rgb((v as f32 * k[0]) as u8, (v as f32 * k[1]) as u8, (b as f32 * k[2]) as u8)
+}
+
 fn white(a: f32) -> Color32 {
     Color32::from_white_alpha((a.clamp(0.0, 1.0) * 255.0) as u8)
 }
@@ -65,6 +91,9 @@ struct Lists {
     /// Fotos novas ainda não enviadas para a tela.
     shots: Vec<(Target, Vec<u8>)>,
     gpus: Option<Vec<gfx::Adapter>>,
+    /// O que aparece agora: só isso precisa de foto nova.
+    chosen: Option<Target>,
+    apps: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,8 +114,10 @@ pub struct App {
     mark: TextureHandle,
     shade: TextureHandle,
     glow: Glow,
+    glow_tex: TextureHandle,
     glow_last: Instant,
     moving: bool,
+    theme: usize,
     page: Page,
     page_since: Instant,
     apps: bool,
@@ -110,9 +141,12 @@ pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("BlayLive")
-            .with_inner_size([1180.0, 780.0])
+            .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([860.0, 600.0])
             .with_drag_and_drop(false)
+            // Sem a barra do Windows: os botões e os cantos são nossos.
+            .with_decorations(false)
+            .with_transparent(true)
             .with_icon(icon()),
         centered: true,
         ..Default::default()
@@ -139,7 +173,7 @@ fn load_shade(ctx: &Context) -> TextureHandle {
 
 const FULL_UV: Rect = Rect { min: pos2(0.0, 0.0), max: pos2(1.0, 1.0) };
 
-/// Fundo: luz cinza que passeia devagar pelo topo. São só umas centenas de pontos coloridos;
+/// Fundo: luz na cor do tema que passeia pelo topo. São só umas centenas de pontos coloridos;
 /// quem mistura as cores é a placa de vídeo.
 #[derive(Clone, Copy)]
 struct Glow {
@@ -148,11 +182,29 @@ struct Glow {
 }
 
 impl Glow {
-    /// O movimento é tão lento que, entre dois quadros, a cor muda cerca de um tom:
-    /// mais quadros gastariam mais sem ficar mais suave.
-    const FRAME: Duration = Duration::from_millis(100);
-    /// 1.0 = velocidade original.
-    const SPEED: f32 = 1.4;
+    /// Entre dois quadros a cor muda só uns 3 ou 4 tons: mais quadros gastariam mais sem ficar
+    /// visivelmente mais suave.
+    const FRAME: Duration = Duration::from_millis(85);
+    const SPEED: f32 = 7.0;
+
+    /// Fundo inteiro, com os cantos da janela. Uma imagem minúscula que a placa de vídeo estica.
+    fn window(&self, p: &Painter, tex: &mut TextureHandle, radius: u8, alpha: f32) {
+        const N: [usize; 2] = [30, 22];
+        let px = (0..N[0] * N[1])
+            .map(|i| {
+                let k = vec2((i % N[0]) as f32 / (N[0] - 1) as f32, (i / N[0]) as f32 / (N[1] - 1) as f32);
+                glow_tone(self.color(self.area.min + k * self.area.size()), TINT.get())
+            })
+            .collect();
+        tex.set_partial([0, 0], ColorImage::new(N, px), TextureOptions::LINEAR);
+        self.stretch(p, tex, radius, alpha);
+    }
+
+    fn stretch(&self, p: &Painter, tex: &TextureHandle, radius: u8, alpha: f32) {
+        let half = vec2(0.5 / 30.0, 0.5 / 22.0);
+        let uv = Rect::from_min_max(half.to_pos2(), pos2(1.0 - half.x, 1.0 - half.y));
+        p.add(RectShape::filled(self.area, radius, white(alpha)).with_texture(tex.id(), uv));
+    }
 
     fn color(&self, q: Pos2) -> f32 {
         let (x, y) = ((q.x - self.area.min.x) / self.area.width(), (q.y - self.area.min.y) / self.area.height());
@@ -172,8 +224,7 @@ impl Glow {
             for i in 0..=nx {
                 let k = vec2(i as f32 / nx as f32, j as f32 / ny as f32);
                 let q = r.min + k * r.size();
-                let c = self.color(q).min(255.0) as u8;
-                m.colored_vertex(q, Color32::from_gray(c).gamma_multiply(top + (bottom - top) * k.y));
+                m.colored_vertex(q, glow_tone(self.color(q), TINT.get()).gamma_multiply(top + (bottom - top) * k.y));
             }
         }
         for j in 0..ny {
@@ -230,7 +281,7 @@ impl App {
             s.interaction.selectable_labels = false;
             for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.hovered, &mut s.visuals.widgets.active] {
                 w.corner_radius = CornerRadius::same(12);
-                w.weak_bg_fill = Color32::from_rgb(26, 26, 28);
+                w.weak_bg_fill = shade(26, 28);
                 w.bg_stroke = Stroke::NONE;
             }
         });
@@ -255,8 +306,10 @@ impl App {
             mark: load_mark(&cc.egui_ctx),
             shade: load_shade(&cc.egui_ctx),
             glow: Glow { area: Rect::ZERO, t: 0.0 },
+            glow_tex: cc.egui_ctx.load_texture("fundo", ColorImage::filled([30, 22], BG), TextureOptions::LINEAR),
             glow_last: Instant::now(),
             moving: animations_on(),
+            theme: 0,
             page: Page::Source,
             page_since: Instant::now() + Duration::from_millis(850),
             apps: false,
@@ -277,6 +330,7 @@ impl App {
             link_since: None,
         };
         app.load();
+        TINT.set(THEMES[app.theme].1);
         app
     }
 
@@ -291,6 +345,7 @@ impl App {
                 "res" => self.custom_res = (n as usize).min(RESOLUTIONS.len() - 1),
                 "fps" => self.custom_fps = n.clamp(1, 120),
                 "cursor" => self.cursor = n != 0,
+                "tema" => self.theme = (n as usize).min(THEMES.len() - 1),
                 "device" => self.saved_device = Some(v.to_string()),
                 _ => {}
             }
@@ -308,8 +363,8 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ndevice={device}\n",
-                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\ndevice={device}\n",
+                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme
                 ),
             );
         }
@@ -385,6 +440,8 @@ impl App {
         self.windows.clone_from(&l.windows);
         let shots = std::mem::take(&mut l.shots);
         let gpus = l.gpus.take();
+        l.chosen = self.source.as_ref().map(|s| s.target);
+        l.apps = self.apps && self.page == Page::Source;
         drop(l);
         if let Some(g) = gpus {
             let saved = self.saved_device.take();
@@ -457,19 +514,29 @@ fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
             listed = Instant::now();
             targets = refresh();
         }
-        if let Some(t) = targets.get(turn % targets.len().max(1)) {
+        let (chosen, apps) = {
+            let l = lists.lock().unwrap();
+            (l.chosen, l.apps)
+        };
+        let show: Vec<Target> = targets
+            .iter()
+            .copied()
+            .filter(|t| first_round || apps || Some(*t) == chosen || !matches!(t, Target::Window(_)))
+            .collect();
+        if let Some(t) = show.get(turn % show.len().max(1)) {
             if let Some(px) = thumbs.as_mut().and_then(|x| x.shot(*t)) {
                 let mut l = lists.lock().unwrap();
                 l.shots.retain(|s| s.0 != *t);
                 l.shots.push((*t, px));
                 drop(l);
-                ctx.request_repaint();
+                // Vai de carona no próximo quadro do fundo, sem pedir um só para ela.
+                ctx.request_repaint_after(Duration::from_millis(if first_round { 0 } else { 120 }));
             }
         }
         turn += 1;
         first_round &= turn < targets.len();
         // Primeira volta rápida para encher a tela; depois, no ritmo de um slideshow.
-        std::thread::sleep(Duration::from_millis(if first_round { 15 } else { 450 }));
+        std::thread::sleep(Duration::from_millis(if first_round { 15 } else if apps { 450 } else { 1500 }));
     }
 }
 
@@ -655,11 +722,11 @@ fn pill(ui: &Ui, p: &Painter, min: Pos2, id: impl std::hash::Hash + std::fmt::De
     let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("ligado", id)), b.on, 0.22));
     let (hover, press) = if enabled { (t.hover, t.press) } else { (0.0, 0.0) };
     let r = rect.shrink2(vec2(rect.width() * 0.02, rect.height() * 0.05) * press);
-    let glass = mix(Color32::from_rgb(28, 28, 30), Color32::from_rgb(48, 48, 51), hover);
+    let glass = mix(shade(28, 30), shade(48, 51), hover);
     let mut fill = mix(glass, mix(Color32::WHITE, Color32::from_rgb(222, 222, 226), hover), on);
     let mut ink = mix(INK, Color32::from_rgb(8, 8, 8), on);
     if !enabled {
-        fill = Color32::from_rgb(30, 30, 32);
+        fill = shade(30, 32);
         ink = Color32::from_rgb(110, 110, 116);
     }
     p.rect(r, b.h / 2.0, fill, Stroke::new(1.0, white(0.09 * (1.0 - on))), StrokeKind::Inside);
@@ -698,7 +765,7 @@ fn picture(p: &Painter, r: Rect, radius: u8, tex: &TextureHandle, zoom: f32, tin
 
 impl eframe::App for App {
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
-        [5.0 / 255.0, 5.0 / 255.0, 5.0 / 255.0, 1.0]
+        [0.0; 4]
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -726,8 +793,24 @@ impl eframe::App for App {
             self.glow.t += dt.min(0.1) * Glow::SPEED;
             ctx.request_repaint_after(Glow::FRAME);
         }
+        let (now, goal) = (TINT.get(), THEMES[self.theme].1);
+        if now != goal {
+            // Troca suave de cor, em uns 0,4 s.
+            let k = (dt.min(0.1) * 9.0).min(1.0);
+            let near = (0..3).all(|i| (goal[i] - now[i]).abs() < 0.01);
+            TINT.set(if near { goal } else { std::array::from_fn(|i| now[i] + (goal[i] - now[i]) * k) });
+            ctx.request_repaint();
+        }
         self.glow.area = full;
-        self.glow.paint(&p, full, 1.0, 1.0);
+        let big = ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true));
+        let radius = if big { 0 } else { RADIUS };
+        self.glow.window(&p, &mut self.glow_tex, radius, 1.0);
+        let grab = ui.interact(Rect::from_min_size(full.min, vec2(full.width(), 50.0)), Id::unique("arrastar"), Sense::click_and_drag());
+        if grab.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!big));
+        } else if grab.drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
 
         let boot = self.born.elapsed().as_secs_f32();
         if boot > 0.75 {
@@ -736,9 +819,14 @@ impl eframe::App for App {
             self.sidebar(ui, side);
             self.main(ui, main);
         }
+        window_buttons(ui, full, big);
+        if !big {
+            resize_edges(&ctx, full);
+            p.rect_stroke(full, radius, Stroke::new(1.0, white(0.10)), StrokeKind::Inside);
+        }
         self.toasts(ui, full);
         if boot < 1.25 {
-            splash(ui, full, boot, &self.mark, self.glow);
+            splash(ui, full, boot, &self.mark, self.glow, &self.glow_tex, radius);
             ctx.request_repaint();
         } else if self.page_since.elapsed().as_secs_f32() < 0.9 {
             ctx.request_repaint();
@@ -750,14 +838,76 @@ impl eframe::App for App {
     }
 }
 
+/// Cantos da janela, no mesmo estilo dos cartões.
+const RADIUS: u8 = 22;
+
+/// Minimizar, maximizar e fechar, desenhados sobre o fundo do programa.
+fn window_buttons(ui: &Ui, full: Rect, big: bool) {
+    let p = ui.painter();
+    for (i, name) in ["Fechar", if big { "Restaurar" } else { "Maximizar" }, "Minimizar"].into_iter().enumerate() {
+        let c = pos2(full.max.x - 24.0 - 19.0 - i as f32 * 44.0, full.min.y + 28.0);
+        let r = Rect::from_center_size(c, vec2(38.0, 32.0));
+        let t = touch(ui, r, ("janela", i), name, false);
+        let hot = if i == 0 { LIVE } else { white(0.16) };
+        p.rect_filled(r.shrink(t.press), 12.0, hot.gamma_multiply(t.hover));
+        focus_ring(p, &t, r, 12.0);
+        let st = Stroke::new(1.5, mix(SOFT, Color32::WHITE, t.hover));
+        match i {
+            0 => {
+                p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], st);
+                p.line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], st);
+            }
+            1 if big => {
+                p.rect_stroke(Rect::from_center_size(c + vec2(-1.5, 1.5), Vec2::splat(8.5)), 1.5, st, StrokeKind::Middle);
+                p.add(Shape::line(vec![c + vec2(-2.0, -5.5), c + vec2(4.5, -5.5), c + vec2(5.5, -4.5), c + vec2(5.5, 2.0)], st));
+            }
+            1 => drop(p.rect_stroke(Rect::from_center_size(c, Vec2::splat(10.0)), 2.0, st, StrokeKind::Middle)),
+            _ => drop(p.line_segment([c + vec2(-5.5, 0.0), c + vec2(5.5, 0.0)], st)),
+        }
+        if t.r.clicked() {
+            ui.ctx().send_viewport_cmd(match i {
+                0 => ViewportCommand::Close,
+                1 => ViewportCommand::Maximized(!big),
+                _ => ViewportCommand::Minimized(true),
+            });
+        }
+    }
+}
+
+/// Puxar as bordas para mudar o tamanho, já que a moldura do Windows saiu.
+fn resize_edges(ctx: &Context, full: Rect) {
+    use ResizeDirection::*;
+    let Some(q) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    let near = |d: f32, m: f32| (-1.0..m).contains(&d);
+    let side = |m: f32| (near(q.x - full.min.x, m), near(full.max.x - q.x, m), near(q.y - full.min.y, m), near(full.max.y - q.y, m));
+    let (w, e, n, s) = side(5.0);
+    if !(w || e || n || s) {
+        return;
+    }
+    let (w, e, n, s) = side(16.0); // perto do canto, puxa os dois lados
+    let (dir, cursor) = match (w, e, n, s) {
+        (true, _, true, _) => (NorthWest, CursorIcon::ResizeNwSe),
+        (_, true, _, true) => (SouthEast, CursorIcon::ResizeNwSe),
+        (_, true, true, _) => (NorthEast, CursorIcon::ResizeNeSw),
+        (true, _, _, true) => (SouthWest, CursorIcon::ResizeNeSw),
+        (true, ..) => (West, CursorIcon::ResizeHorizontal),
+        (_, true, ..) => (East, CursorIcon::ResizeHorizontal),
+        (_, _, true, _) => (North, CursorIcon::ResizeVertical),
+        _ => (South, CursorIcon::ResizeVertical),
+    };
+    ctx.set_cursor_icon(cursor);
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+    }
+}
+
 /// Abertura: a marca surge, o nome sai de trás dela e a cortina se abre.
-fn splash(ui: &Ui, full: Rect, t: f32, mark: &TextureHandle, glow: Glow) {
+fn splash(ui: &Ui, full: Rect, t: f32, mark: &TextureHandle, glow: Glow, back: &TextureHandle, radius: u8) {
     let layer = LayerId::new(Order::Foreground, Id::unique("abertura"));
     let mut p = ui.ctx().layer_painter(layer);
     let out = ease((t - 0.8) / 0.4);
     p.set_opacity(1.0 - out);
-    p.rect_filled(full, 0.0, BG);
-    glow.paint(&p, full, 1.0, 1.0);
+    glow.stretch(&p, back, radius, 1.0);
     let c = full.center();
     let s = 68.0 + out * 26.0;
     let word = ease((t - 0.32) / 0.4);
@@ -812,7 +962,7 @@ impl App {
         let idx = items.iter().position(|i| i.0 == self.page).unwrap();
         let y = ui.ctx().animate_value_with_time(Id::unique("nav"), idx as f32 * 56.0, 0.18);
         let sel = Rect::from_min_size(pos2(x, top + y), vec2(area.width() - 34.0, 50.0));
-        p.rect(sel, 14.0, Color32::from_rgb(24, 24, 26), Stroke::new(1.0, white(0.05)), StrokeKind::Inside);
+        p.rect(sel, 14.0, shade(24, 26), Stroke::new(1.0, white(0.05)), StrokeKind::Inside);
         p.rect_filled(Rect::from_min_size(sel.min + vec2(0.0, 14.0), vec2(3.0, 22.0)), 1.5, INK);
         for (i, (page, icon, text, info)) in items.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(x, top + i as f32 * 56.0), sel.size());
@@ -829,6 +979,29 @@ impl App {
             }
         }
 
+        // Temas: uma bolinha para cada cor.
+        let y = top + 3.0 * 56.0 + 26.0;
+        let mut shown = THEMES[self.theme].0;
+        for (i, (name, tint)) in THEMES.into_iter().enumerate() {
+            let c = pos2(x + 27.0 + i as f32 * 43.0, y + 34.0);
+            let t = touch(ui, Rect::from_center_size(c, Vec2::splat(40.0)), ("tema", i), &format!("Tema {name}"), i == self.theme);
+            let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("tema-on", i)), i == self.theme, 0.2));
+            let r = 12.0 + t.hover - t.press;
+            p.circle(c, r, if i == 0 { Color32::from_gray(16) } else { glow_tone(118.0, tint) }, Stroke::new(1.0, white(0.3)));
+            p.circle_stroke(c, r + 4.0, Stroke::new(2.0, white(on)));
+            focus_ring(&p, &t, Rect::from_center_size(c, Vec2::splat(34.0)), 17.0);
+            if t.r.hovered() {
+                shown = name;
+            }
+            if t.r.clicked() && i != self.theme {
+                self.theme = i;
+                self.save();
+                ui.ctx().request_repaint();
+            }
+        }
+        p.text(pos2(x + 14.0, y), Align2::LEFT_CENTER, "Tema", bold(13.5), SOFT);
+        p.text(pos2(area.max.x - 26.0, y), Align2::RIGHT_CENTER, shown, body(13.0), SOFT);
+
         // Cartão de baixo: começa e para a transmissão de qualquer página.
         let card = Rect::from_min_max(
             pos2(x, area.max.y - 100.0),
@@ -838,7 +1011,7 @@ impl App {
         let ready = self.source.is_some() && self.device.is_some();
         let name = if live.is_some() { "Parar transmissão" } else { "Transmitir" };
         let t = touch(ui, card, "cartao", name, live.is_some());
-        let fill = mix(Color32::from_rgb(17, 17, 18), Color32::from_rgb(29, 29, 31), t.hover);
+        let fill = mix(shade(17, 18), shade(29, 31), t.hover);
         p.rect(card, 22.0, fill, Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
         focus_ring(&p, &t, card, 22.0);
         let (small, big) = match &live {
@@ -881,7 +1054,7 @@ impl App {
         let mut p = p.clone();
         p.multiply_opacity(t_in);
         let fill = mix(Color32::from_rgb(244, 244, 245), Color32::from_rgb(220, 220, 224), t.hover);
-        let (fill, ink) = if done.is_some() { (Color32::from_rgb(34, 34, 36), INK) } else { (fill, BG) };
+        let (fill, ink) = if done.is_some() { (shade(34, 36), INK) } else { (fill, BG) };
         p.rect(r, 18.0, fill, Stroke::new(1.0, white(0.09)), StrokeKind::Inside);
         if let Some(k) = done {
             let k = ui.ctx().animate_value_with_time(Id::unique("baixando"), k, 0.15);
@@ -914,7 +1087,7 @@ impl App {
     }
 
     fn main(&mut self, ui: &mut Ui, area: Rect) {
-        let inner = Rect::from_min_max(area.min + vec2(14.0, 18.0), area.max - vec2(24.0, 0.0));
+        let inner = Rect::from_min_max(area.min + vec2(14.0, 54.0), area.max - vec2(24.0, 0.0));
         let hero_h = (inner.height() * 0.44).clamp(250.0, 420.0);
         let hero = Rect::from_min_size(inner.min, vec2(inner.width(), hero_h));
         self.hero(ui, hero);
@@ -942,7 +1115,7 @@ impl App {
         let pad = 24.0;
 
         // Imagem do que está escolhido, com transição ao trocar.
-        p.rect_filled(r, 28.0, Color32::from_rgb(15, 15, 16));
+        p.rect_filled(r, 28.0, shade(15, 16));
         let target = self.source.as_ref().map(|s| s.target);
         let tex = target.and_then(|t| self.textures.get(&t));
         let fade = ui.ctx().animate_bool_with_time(Id::unique(("destaque", target)), tex.is_some(), 0.35);
@@ -1032,7 +1205,7 @@ impl App {
             // Quadradinhos de progresso enquanto o link é criado e testado.
             let t = self.born.elapsed().as_secs_f32();
             let r = Rect::from_min_size(area.min, vec2(area.width().min(300.0), area.height()));
-            p.rect(r, 23.0, Color32::from_rgb(20, 20, 22), Stroke::new(1.0, white(0.1)), StrokeKind::Inside);
+            p.rect(r, 23.0, shade(20, 22), Stroke::new(1.0, white(0.1)), StrokeKind::Inside);
             if st.error.is_none() {
                 for i in 0..4 {
                     let a = ((t * 5.0 - i as f32 * 0.7).sin() * 0.5 + 0.5).powi(2);
@@ -1062,7 +1235,7 @@ impl App {
         let shown = link.trim_start_matches("https://");
         let tw = p.layout_no_wrap(shown.into(), bold(16.0), INK).size().x;
         let r = Rect::from_min_size(area.min, vec2((tw + bw + 44.0).min(area.width()) * (0.7 + 0.3 * k), area.height()));
-        p.rect(r, 23.0, Color32::from_rgb(20, 20, 22), Stroke::new(1.0, white(0.14)), StrokeKind::Inside);
+        p.rect(r, 23.0, shade(20, 22), Stroke::new(1.0, white(0.14)), StrokeKind::Inside);
         label(p, pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, shown, bold(16.0), white(k), r.width() - bw - 40.0);
         let (resp, _) = pill(ui, p, pos2(r.max.x - bw - 4.0, r.min.y + 4.0), "copiar", b, true);
         if resp.clicked() {
@@ -1155,7 +1328,7 @@ impl App {
             let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("sel", s.target)), on, 0.22));
             let img = Rect::from_min_size(r.min, vec2(r.width(), r.width() * 9.0 / 16.0));
             let img = img.shrink(t.press * 3.0).translate(vec2(0.0, -2.0 * t.hover));
-            p.rect_filled(img, 16.0, Color32::from_rgb(17, 17, 18));
+            p.rect_filled(img, 16.0, shade(17, 18));
             let has = app.textures.get(&s.target);
             let shown = ui.ctx().animate_bool_with_time(Id::unique(("foto", s.target)), has.is_some(), 0.35);
             if let Some(tex) = has {
@@ -1189,7 +1362,7 @@ impl App {
         let t = touch(ui, r, id, title, on);
         let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("caixa", id)), on, 0.24));
         let b = r.shrink(t.press * 3.0).translate(vec2(0.0, -2.0 * t.hover * (1.0 - t.press)));
-        let fill = mix(mix(Color32::from_rgb(17, 17, 18), Color32::from_rgb(30, 30, 32), t.hover), Color32::from_rgb(246, 246, 247), sel);
+        let fill = mix(mix(shade(17, 18), shade(30, 32), t.hover), Color32::from_rgb(246, 246, 247), sel);
         p.rect(b, 20.0, fill, Stroke::new(1.0, white(0.08 * (1.0 - sel))), StrokeKind::Inside);
         focus_ring(p, &t, b, 20.0);
         let (ink, dim) = (mix(INK, BG, sel), mix(DIM, Color32::from_rgb(84, 84, 90), sel));
@@ -1233,7 +1406,7 @@ impl App {
             let mut p = ui.painter_at(area);
             p.multiply_opacity(open);
             let r = Rect::from_min_size(area.min + vec2(0.0, 2.0), vec2(area.width(), 146.0));
-            p.rect(r, 20.0, Color32::from_rgb(13, 13, 14), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+            p.rect(r, 20.0, shade(13, 14), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
             let mut x = r.min.x + 18.0;
             for (i, (name, w, h)) in RESOLUTIONS.into_iter().enumerate() {
                 let b = Pill { text: name, icon: None, on: self.custom_res == i, h: 38.0, font: 14.0 };
@@ -1269,7 +1442,7 @@ impl App {
         let k = ui.ctx().animate_value_with_time(id.with("k"), (self.custom_fps - 1) as f32 / 119.0, 0.08);
         let bar = |a: f32, b: f32| Rect::from_min_max(pos2(a, y - 2.5), pos2(b, y + 2.5));
         let kx = track.min.x + k * track.width();
-        p.rect_filled(bar(track.min.x, track.max.x), 2.5, Color32::from_rgb(44, 44, 47));
+        p.rect_filled(bar(track.min.x, track.max.x), 2.5, shade(44, 47));
         p.rect_filled(bar(track.min.x, kx), 2.5, INK);
         let grow = ui.ctx().animate_bool_with_time(id.with("g"), resp.hovered() || resp.dragged() || resp.has_focus(), 0.12);
         p.circle_filled(pos2(kx, y), 8.0 + 2.0 * grow, Color32::WHITE);
@@ -1305,12 +1478,12 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
         let t = touch(ui, r, "cursor", "Mostrar o cursor do mouse", self.cursor);
         let p = ui.painter();
-        p.rect(r, 20.0, mix(Color32::from_rgb(13, 13, 14), Color32::from_rgb(24, 24, 26), t.hover), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
+        p.rect(r, 20.0, mix(shade(13, 14), shade(24, 26), t.hover), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
         focus_ring(p, &t, r, 20.0);
         p.text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, "Mostrar o cursor do mouse", bold(14.5), INK);
         let k = ease(ui.ctx().animate_bool_with_time(Id::unique("cursor-on"), self.cursor, 0.18));
         let sw = Rect::from_center_size(pos2(r.max.x - 44.0, r.center().y), vec2(46.0, 26.0));
-        p.rect_filled(sw, 13.0, mix(Color32::from_rgb(52, 52, 56), Color32::WHITE, k));
+        p.rect_filled(sw, 13.0, mix(shade(52, 56), Color32::WHITE, k));
         p.circle_filled(pos2(sw.min.x + 13.0 + 20.0 * k, sw.center().y), 9.5, mix(INK, BG, k));
         if t.r.clicked() {
             self.cursor = !self.cursor;

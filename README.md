@@ -38,6 +38,7 @@ Baixe sempre por esta página.
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
 - **O programa Discord nunca vai no som.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador.
+- **Cinco temas:** Preto, Vermelho, Azul escuro, Roxo e Verde Floresta.
 - **Atualiza sozinho:** quando sai versão nova, aparece um botão que baixa e troca o programa.
 - **Qualidade:** 720p30, 1080p60, 1440p120 ou personalizada, até 4K e 120 fps.
 - **GPU ou processador,** você escolhe quem faz o trabalho.

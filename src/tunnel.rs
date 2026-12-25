@@ -118,7 +118,8 @@ impl Tunnel {
                         t.url = u;
                     }
                     connected |= line.contains("Registered tunnel connection");
-                    if line.contains(" ERR ") {
+                    // O aviso de configuração vazia é esperado; a recusa por excesso (429) vem sem "ERR".
+                    if (line.contains(" ERR ") && !line.contains("was empty")) || line.contains("failed with status") {
                         last = line;
                     }
                     if connected && !t.url.is_empty() {
