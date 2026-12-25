@@ -1,4 +1,5 @@
 //! Link público: Cloudflare Tunnel (embutido no programa) + encurtador próprio opcional.
+use crate::{lang::Msg, msg};
 use std::io::{BufRead, BufReader};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
@@ -66,7 +67,7 @@ fn unpack() -> Result<PathBuf, String> {
 }
 
 impl Tunnel {
-    pub fn open(port: u16) -> Result<Self, String> {
+    pub fn open(port: u16) -> Result<Self, Msg> {
         let exe = unpack()?;
         let mut child = Command::new(&exe)
             .args(["tunnel", "--no-autoupdate", "--config"])
@@ -77,7 +78,7 @@ impl Tunnel {
             .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .map_err(|e| format!("não consegui abrir o túnel: {e}"))?;
+            .map_err(|e| msg!("não consegui abrir o túnel: {e}", "could not open the tunnel: {e}"))?;
 
         // Se o BlayLive fechar (ou travar), o Windows encerra o túnel junto.
         let job = unsafe {
@@ -131,11 +132,14 @@ impl Tunnel {
             }
         }
         Err(if last.contains("429") || last.contains("1015") {
-            "o serviço de link está com limite de uso agora; tente de novo em alguns minutos".into()
+            msg!(
+                "o serviço de link está com limite de uso agora; tente de novo em alguns minutos",
+                "the link service is over its usage limit right now; try again in a few minutes"
+            )
         } else if last.is_empty() {
-            "sem resposta da internet; confira sua conexão".into()
+            msg!("sem resposta da internet; confira sua conexão", "no answer from the internet; check your connection")
         } else {
-            last
+            last.into()
         })
     }
 
@@ -145,7 +149,7 @@ impl Tunnel {
 
     /// Espera o endereço novo existir no DNS e responder de verdade pela internet
     /// (costuma levar uns 10 segundos depois que o túnel abre).
-    pub fn verify(&mut self, cancelled: impl Fn() -> bool) -> Result<(), String> {
+    pub fn verify(&mut self, cancelled: impl Fn() -> bool) -> Result<(), Msg> {
         let host = self.url.trim_start_matches("https://");
         let start = Instant::now();
         // Pergunta primeiro via HTTPS: consultar cedo demais no DNS do PC faria o Windows
@@ -157,15 +161,15 @@ impl Tunnel {
             }
             std::thread::sleep(Duration::from_millis(600));
         }
-        let mut last = String::from("o endereço ainda não apareceu na internet");
+        let mut last = msg!("o endereço ainda não apareceu na internet", "the address is not on the internet yet");
         while start.elapsed() < Duration::from_secs(90) && !cancelled() {
             match get(&format!("{}/ping", self.url), "text/plain", 8) {
                 Ok(b) if b == "blaylive" => {
                     self.ready = true;
                     return Ok(());
                 }
-                Ok(_) => last = "resposta inesperada do link".into(),
-                Err(e) => last = e,
+                Ok(_) => last = msg!("resposta inesperada do link", "unexpected answer from the link"),
+                Err(e) => last = e.into(),
             }
             std::thread::sleep(Duration::from_millis(800));
         }

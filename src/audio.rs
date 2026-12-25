@@ -249,7 +249,7 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
     let mut aac = match Aac::new() {
         Ok(a) => a,
         Err(e) => {
-            sh.notice(format!("Sem áudio: o codificador AAC falhou ({e})"));
+            sh.notice(crate::msg!("Sem áudio: o codificador AAC falhou ({e})", "No sound: the AAC encoder failed ({e})"));
             return;
         }
     };
@@ -290,7 +290,7 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
                             Ok(s) => streams.push(s),
                             Err(e) if !warned => {
                                 warned = true;
-                                sh.notice(format!("Não consegui capturar o som ({e})"));
+                                sh.notice(crate::msg!("Não consegui capturar o som ({e})", "Could not capture the sound ({e})"));
                             }
                             Err(_) => {}
                         }

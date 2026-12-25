@@ -13,5 +13,12 @@ p{color:#8b8b92;margin:0;line-height:1.5}
 <body>
 <h1>Nada no ar por aqui</h1>
 <p>Este link não existe ou a transmissão já acabou.<br>Peça um link novo para quem está transmitindo.</p>
+<script>
+if(!/^pt/i.test(navigator.language)){
+  document.documentElement.lang='en';
+  document.querySelector('h1').textContent='Nothing live here';
+  document.querySelector('p').innerHTML='This link does not exist or the stream has ended.<br>Ask the streamer for a new link.';
+}
+</script>
 </body>
 </html>

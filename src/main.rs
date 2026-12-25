@@ -6,6 +6,7 @@ mod capture;
 mod encoder;
 mod engine;
 mod gfx;
+mod lang;
 mod mp4;
 mod procs;
 mod server;
@@ -17,8 +18,9 @@ use engine::{Device, Quality, Wanted};
 use std::time::Duration;
 
 fn main() {
+    lang::from_windows();
     if !windows_11() {
-        alert("O BlayLive funciona somente no Windows 11.");
+        alert(lang::tr("O BlayLive funciona somente no Windows 11.", "BlayLive only works on Windows 11."));
         return;
     }
     unsafe {
@@ -31,7 +33,7 @@ fn main() {
     if args.iter().any(|a| a == "--teste") {
         headless(&args);
     } else if let Err(e) = ui::run() {
-        alert(&format!("Não consegui abrir a janela do BlayLive: {e}"));
+        alert(msg!("Não consegui abrir a janela do BlayLive: {e}", "Could not open the BlayLive window: {e}").text());
     }
 }
 

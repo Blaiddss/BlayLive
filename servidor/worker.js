@@ -10,9 +10,14 @@ const CODE = /^\/([2-9A-HJKMNP-Z]{6})$/;
 const TARGET = /^https:\/\/[a-z0-9-]{8,80}\.trycloudflare\.com\/([2-9A-HJKMNP-Z]{6})$/;
 const HOURS_24 = 86400000;
 
-const page = (title, text) => new Response(
-  '<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlayLive</title><style>body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;padding:24px;background:#050505;color:#f4f4f5;font-family:"Segoe UI",system-ui,sans-serif}h1{margin:0 0 10px}p{color:#8b8b92;margin:0}</style><h1>' + title + '</h1><p>' + text + '</p>',
+// Português para navegador em português; inglês para os outros.
+const page = (request, pt, en) => {
+  const isPt = /^\s*pt/i.test(request.headers.get('accept-language') ?? '');
+  const [title, text] = isPt ? pt : en;
+  return new Response(
+  '<!DOCTYPE html><html lang="' + (isPt ? 'pt-BR' : 'en') + '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlayLive</title><style>body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;padding:24px;background:#050505;color:#f4f4f5;font-family:"Segoe UI",system-ui,sans-serif}h1{margin:0 0 10px}p{color:#8b8b92;margin:0}</style><h1>' + title + '</h1><p>' + text + '</p>',
   { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+};
 
 export class Link extends DurableObject {
   read() {
@@ -38,7 +43,7 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname.toUpperCase().replace(/\/+$/, '');
     const code = path.match(CODE)?.[1];
-    if (!code) return page('BlayLive', 'Abra o link completo que você recebeu.');
+    if (!code) return page(request, ['BlayLive', 'Abra o link completo que você recebeu.'], ['BlayLive', 'Open the full link you received.']);
     const link = env.LINK.get(env.LINK.idFromName(code));
 
     if (request.method === 'PUT') {
@@ -50,7 +55,7 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
 
     const url = await link.read();
-    if (!url) return page('Nada no ar por aqui', 'Este link não existe ou a transmissão já acabou.');
+    if (!url) return page(request, ['Nada no ar por aqui', 'Este link não existe ou a transmissão já acabou.'], ['Nothing live here', 'This link does not exist or the stream has ended.']);
     return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'no-store' } });
   },
 };

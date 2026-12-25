@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050505">
+<meta name="description" content="Stream your screen, an app or a game through a short link. Free and open source, for Windows 11.">
+<title>BlayLive</title>
+<link rel="icon" href="icone.png">
+<script>
+// Idioma: a escolha da pessoa vale mais; sem ela, segue o navegador.
+let saved=null;try{saved=localStorage.getItem('idioma')}catch{}
+document.documentElement.lang=saved||(/^pt/i.test(navigator.language)?'pt-BR':'en');
+</script>
+<style>
+@font-face{font-family:Archivo;src:url(Archivo.ttf);font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+:root{--ink:#f4f4f5;--soft:#d2d2d8;--dim:#a2a2ab;--line:rgba(255,255,255,.12);--card:rgba(13,13,14,.72)}
+*{box-sizing:border-box}
+html{background:#050505;color:var(--ink);scroll-behavior:smooth}
+body{margin:0;font:400 17px/1.6 Archivo,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html[lang=en] [lang=pt-BR],html[lang=pt-BR] body [lang=en]{display:none!important}
+#luz{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
+.w{width:min(1120px,100% - 40px);margin-inline:auto}
+a{color:inherit;text-underline-offset:3px}
+a:focus-visible,button:focus-visible{outline:2px solid #fff;outline-offset:4px}
+h1,h2{font-weight:740;font-stretch:125%;letter-spacing:-.025em;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(36px,6.6vw,74px);max-width:13ch}
+h2{font-size:clamp(25px,3.3vw,36px)}
+h3{font-size:18px;font-weight:660;margin:0 0 4px}
+p{margin:0;color:var(--soft);max-width:62ch}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 0}
+.logo{display:flex;align-items:center;gap:11px;font-weight:740;font-stretch:125%;font-size:20px}
+.logo svg{width:27px;height:27px}
+.lang{display:flex;padding:4px;border:1px solid var(--line);border-radius:22px;background:var(--card)}
+.lang button{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 13px;border:0;border-radius:18px;background:none;color:var(--soft);font:620 14px Archivo,"Segoe UI",sans-serif;cursor:pointer}
+.lang button[aria-pressed=true]{background:#fff;color:#080808}
+.lang img{width:22px;height:15px}
+.hero{padding:clamp(44px,8vw,104px) 0 40px}
+.hero p{font-size:clamp(18px,2vw,21px);margin:22px 0 34px;max-width:44ch}
+.go{display:flex;flex-wrap:wrap;align-items:center;gap:18px 26px}
+.btn{display:inline-flex;align-items:center;gap:12px;min-height:58px;padding:0 30px;border-radius:29px;background:#fff;color:#080808;font-weight:680;font-size:18px;text-decoration:none;transition:background .18s,transform .12s}
+.btn:hover{background:#dedee2}.btn:active{transform:scale(.98)}
+.btn svg{width:19px;height:19px}
+.go small{color:var(--soft);font-size:15px}
+.shot{display:block;width:100%;height:auto;border-radius:22px;border:1px solid var(--line);box-shadow:0 40px 90px rgba(0,0,0,.55)}
+.themes{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:22px 0 0;color:var(--soft);font-size:15px}
+.dots{display:flex;gap:4px}
+.dots button{width:44px;height:44px;border:0;background:none;padding:0;display:grid;place-content:center;cursor:pointer;border-radius:50%}
+.dots i{width:24px;height:24px;border-radius:50%;background:var(--c);border:1px solid rgba(255,255,255,.35);outline:2px solid transparent;outline-offset:3px;transition:outline-color .18s}
+.dots [aria-pressed=true] i{outline-color:#fff}
+section{padding:clamp(56px,8vw,96px) 0 0}
+ol{list-style:none;counter-reset:n;display:grid;grid-template-columns:repeat(3,1fr);gap:28px;padding:0;margin:30px 0 0}
+ol li{counter-increment:n;border-top:1px solid rgba(255,255,255,.28);padding-top:18px}
+ol h3::before{content:counter(n) ". "}
+.list{display:grid;grid-template-columns:1fr 1fr;gap:0 48px;margin-top:26px}
+.list div{padding:20px 0;border-top:1px solid var(--line)}
+.note{background:var(--card);border:1px solid var(--line);border-radius:28px;padding:clamp(26px,4vw,44px);display:grid;grid-template-columns:1fr 1.25fr;gap:20px 48px}
+.note p+p{margin-top:14px}
+b{font-weight:660;color:var(--ink)}
+footer{display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:clamp(64px,9vw,110px);padding:26px 0 44px;border-top:1px solid var(--line);font-size:15px;color:var(--dim)}
+footer span:last-child{flex-basis:100%}
+@media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.btn{width:100%;justify-content:center}.shot{border-radius:12px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<canvas id="luz" width="30" height="22" aria-hidden="true"></canvas>
+<div class="w">
+  <header>
+    <div class="logo"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M42 48H60C88 48 88 86 60 86H20V14H54C76 14 80 34 66 43" fill="none" stroke="#f4f4f5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg><span>BlayLive</span></div>
+    <div class="lang"><button data-lang="pt-BR"><img src="brasil.svg" alt="">Português</button><button data-lang="en"><img src="eua.svg" alt="">English</button></div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1><span lang="pt-BR">Sua tela ao vivo, em um link curto</span><span lang="en">Your screen, live, in one short link</span></h1>
+      <p lang="pt-BR">Transmita a tela, um aplicativo ou um jogo. Quem assiste só abre o link, no computador ou no celular.</p>
+      <p lang="en">Stream your screen, an app or a game. Viewers just open the link, on a computer or phone.</p>
+      <div class="go">
+        <a class="btn" href="https://github.com/Blaiddss/BlayLive/releases/latest/download/BlayLive.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg><span lang="pt-BR">Baixar o BlayLive</span><span lang="en">Download BlayLive</span></a>
+        <small><span lang="pt-BR">Windows 11 · 26 MB · grátis, sem conta</span><span lang="en">Windows 11 · 26 MB · free, no account</span></small>
+      </div>
+    </div>
+
+    <img class="shot" src="tela.png" width="1475" height="975" alt="BlayLive">
+    <div class="themes"><span lang="pt-BR">O programa tem cinco temas. Experimente aqui:</span><span lang="en">The app has five themes. Try them here:</span><div class="dots" id="dots"></div></div>
+
+    <section>
+      <h2><span lang="pt-BR">No ar em três passos</span><span lang="en">Live in three steps</span></h2>
+      <ol>
+        <li><h3 lang="pt-BR">Abra o programa</h3><p lang="pt-BR">É um arquivo só. Não instala nada nem pede conta.</p><h3 lang="en">Open the app</h3><p lang="en">It is a single file. Nothing to install and no account.</p></li>
+        <li><h3 lang="pt-BR">Escolha o que mostrar</h3><p lang="pt-BR">A tela inteira ou só a janela de um aplicativo ou jogo.</p><h3 lang="en">Choose what to show</h3><p lang="en">The entire screen, or just the window of an app or game.</p></li>
+        <li><h3 lang="pt-BR">Mande o link</h3><p lang="pt-BR">Clique em Transmitir, copie o link e envie para quem vai assistir.</p><h3 lang="en">Send the link</h3><p lang="en">Click Go live, copy the link and send it to whoever will watch.</p></li>
+      </ol>
+    </section>
+
+    <section>
+      <h2><span lang="pt-BR">Feito para jogar e mostrar</span><span lang="en">Made for playing and sharing</span></h2>
+      <div class="list">
+        <div><h3 lang="pt-BR">Só o som certo</h3><p lang="pt-BR">No modo aplicativo, vai só o som dele. O programa Discord nunca entra na transmissão.</p><h3 lang="en">Only the right sound</h3><p lang="en">In app mode, only that app's sound is sent. The Discord app is never in the stream.</p></div>
+        <div><h3 lang="pt-BR">Tempo real</h3><p lang="pt-BR">Cada quadro aparece assim que chega. Nada é gravado nem guardado.</p><h3 lang="en">Real time</h3><p lang="en">Each frame shows up as soon as it arrives. Nothing is recorded or stored.</p></div>
+        <div><h3 lang="pt-BR">Troque sem parar</h3><p lang="pt-BR">Mude de janela ou de qualidade no ar. O link continua o mesmo.</p><h3 lang="en">Change without stopping</h3><p lang="en">Switch window or quality while live. The link stays the same.</p></div>
+        <div><h3 lang="pt-BR">Um link por transmissão</h3><p lang="pt-BR">Quando você para, o link antigo deixa de funcionar.</p><h3 lang="en">One link per stream</h3><p lang="en">When you stop, the old link no longer works.</p></div>
+        <div><h3 lang="pt-BR">De 720p até 4K</h3><p lang="pt-BR">Até 120 quadros por segundo, conforme a sua placa e a sua internet.</p><h3 lang="en">From 720p up to 4K</h3><p lang="en">Up to 120 frames per second, depending on your GPU and connection.</p></div>
+        <div><h3 lang="pt-BR">Código aberto</h3><p lang="pt-BR">Todo o código está no <a href="https://github.com/Blaiddss/BlayLive">GitHub</a>, que também compila cada versão.</p><h3 lang="en">Open source</h3><p lang="en">All the code is on <a href="https://github.com/Blaiddss/BlayLive">GitHub</a>, which also builds every release.</p></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="note">
+        <h2><span lang="pt-BR">Se o Windows mostrar um aviso azul</span><span lang="en">If Windows shows a blue warning</span></h2>
+        <div lang="pt-BR"><p>Isso acontece com programas novos que ainda não têm assinatura digital. Clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>.</p><p>Baixe sempre por esta página ou pelo GitHub.</p></div>
+        <div lang="en"><p>This happens with new apps that are not digitally signed yet. Click <b>More info</b> and then <b>Run anyway</b>.</p><p>Always download from this page or from GitHub.</p></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <a href="https://github.com/Blaiddss/BlayLive"><span lang="pt-BR">Código no GitHub</span><span lang="en">Code on GitHub</span></a>
+    <a lang="pt-BR" href="https://github.com/Blaiddss/BlayLive/blob/main/README.pt-BR.md#privacidade-e-remoção">Privacidade</a><a lang="en" href="https://github.com/Blaiddss/BlayLive#privacy-and-removal">Privacy</a>
+    <a href="https://github.com/Blaiddss/BlayLive/blob/main/LICENSE"><span lang="pt-BR">Licença MIT</span><span lang="en">MIT license</span></a>
+    <span><span lang="pt-BR">Imagem ilustrativa. Minecraft é marca da Microsoft; o BlayLive não tem ligação com ela.</span><span lang="en">Illustrative image. Minecraft is a trademark of Microsoft; BlayLive is not affiliated with it.</span></span>
+  </footer>
+</div>
+<script>
+const root=document.documentElement,keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+const langs=[...document.querySelectorAll('[data-lang]')];
+function speak(l){root.lang=l;langs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===l));name()}
+langs.forEach(b=>b.onclick=()=>{keep('idioma',b.dataset.lang);speak(b.dataset.lang)});
+
+// A mesma luz de fundo do programa (src/ui.rs): uma imagem de 30×22 que o navegador estica.
+const THEMES=[['Preto','Black',[1,1,1],'#101010'],['Vermelho','Red',[1.45,.16,.2],'#ab1318'],['Azul escuro','Dark blue',[.18,.36,1.3],'#152a99'],['Roxo','Purple',[.85,.28,1.45],'#6421ab'],['Verde Floresta','Forest green',[.2,.85,.36],'#18642a']];
+let theme=0,tint=[1,1,1];
+const dots=THEMES.map((t,i)=>{const b=document.createElement('button');b.innerHTML='<i style="--c:'+t[3]+'"></i>';b.onclick=()=>{theme=i;name();if(calm){tint=THEMES[i][2];draw(6)}};document.getElementById('dots').append(b);return b});
+function name(){dots.forEach((b,i)=>{b.setAttribute('aria-pressed',i===theme);b.setAttribute('aria-label',b.title=THEMES[i][root.lang==='en'?1:0])})}
+const g=document.getElementById('luz').getContext('2d'),img=g.createImageData(30,22),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+function draw(t){
+  const {sin,cos,exp}=Math,blob=(x,y,cx,cy,rx,ry)=>exp(-(((x-cx)/rx)**2)-((y-cy)/ry)**2);
+  for(let j=0;j<22;j++)for(let i=0;i<30;i++){
+    const x=i/29,y=j/21,v=5+92*blob(x,y,.34+.2*sin(t*.23),-.06+.1*cos(t*.31),.46,.52)+30*blob(x,y,.02+.1*cos(t*.19),.16+.16*sin(t*.27),.3,.42)+26*blob(x,y,.8+.16*sin(t*.17),.98+.1*cos(t*.21),.36,.3),o=(j*30+i)*4;
+    for(let c=0;c<3;c++)img.data[o+c]=v*tint[c];img.data[o+3]=255}
+  g.putImageData(img,0,0)}
+speak(root.lang);draw(6);
+if(!calm)setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.3);draw(6+performance.now()/1000*3)},60);
+</script>
+</body>
+</html>

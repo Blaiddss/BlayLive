@@ -1,6 +1,7 @@
 //! Lista de telas/janelas e captura pela Windows Graphics Capture (a mesma API do Discord/OBS).
 use crate::gfx::{Gpu, Scaler};
-use crate::procs;
+use crate::lang::Msg;
+use crate::{msg, procs};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, Result, BOOL, PWSTR};
 use windows::Foundation::TimeSpan;
@@ -28,11 +29,23 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
     pub target: Target,
+    /// Título da janela; nas telas, só o número (vazio quando há uma). Para mostrar, use `name`.
     pub title: String,
     /// Nome do executável, ou a resolução no caso de telas.
     pub detail: String,
     pub pid: u32,
     pub minimized: bool,
+}
+
+impl Source {
+    pub fn name(&self) -> Msg {
+        let n = &self.title;
+        match self.target {
+            Target::Window(_) => n.clone().into(),
+            Target::Screen(_) if n.is_empty() => msg!("Tela inteira", "Entire screen"),
+            Target::Screen(_) => msg!("Tela {n}", "Screen {n}"),
+        }
+    }
 }
 
 pub fn screens() -> Vec<Source> {
@@ -76,9 +89,9 @@ pub fn screens() -> Vec<Source> {
         .enumerate()
         .map(|(i, (_, mut s))| {
             s.title = if many {
-                format!("Tela {}", i + 1)
+                (i + 1).to_string()
             } else {
-                "Tela inteira".into()
+                String::new()
             };
             s
         })

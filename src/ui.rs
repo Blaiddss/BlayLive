@@ -2,7 +2,8 @@
 //! parado, o programa quase não usa CPU nem GPU.
 use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
-use crate::{encoder, gfx, update};
+use crate::lang::{self, tr, Msg};
+use crate::{encoder, gfx, msg, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
@@ -20,12 +21,12 @@ const SOFT: Color32 = Color32::from_rgb(216, 216, 221);
 const LIVE: Color32 = Color32::from_rgb(255, 68, 56);
 
 /// Cores do programa: quanto de vermelho, verde e azul a luz do fundo tem.
-const THEMES: [(&str, [f32; 3]); 5] = [
-    ("Preto", [1.0, 1.0, 1.0]),
-    ("Vermelho", [1.45, 0.16, 0.20]),
-    ("Azul escuro", [0.18, 0.36, 1.30]),
-    ("Roxo", [0.85, 0.28, 1.45]),
-    ("Verde Floresta", [0.20, 0.85, 0.36]),
+const THEMES: [(&str, &str, [f32; 3]); 5] = [
+    ("Preto", "Black", [1.0, 1.0, 1.0]),
+    ("Vermelho", "Red", [1.45, 0.16, 0.20]),
+    ("Azul escuro", "Dark blue", [0.18, 0.36, 1.30]),
+    ("Roxo", "Purple", [0.85, 0.28, 1.45]),
+    ("Verde Floresta", "Forest green", [0.20, 0.85, 0.36]),
 ];
 
 thread_local! {
@@ -129,10 +130,10 @@ pub struct App {
     saved_device: Option<String>,
     cursor: bool,
     session: Option<Arc<Shared>>,
-    error: Option<String>,
+    error: Option<Msg>,
     /// Motivo de uma atualização que falhou.
-    update_error: Arc<Mutex<Option<String>>>,
-    toast: Option<(Instant, String)>,
+    update_error: Arc<Mutex<Option<Msg>>>,
+    toast: Option<(Instant, Msg)>,
     copied: Option<Instant>,
     link_since: Option<Instant>,
 }
@@ -295,6 +296,7 @@ impl App {
         let (l, a, ctx) = (lists.clone(), active.clone(), cc.egui_ctx.clone());
         std::thread::spawn(move || scan(&l, &a, &ctx));
 
+        let v = update::VERSION;
         let mut app = Self {
             lists,
             active,
@@ -325,12 +327,12 @@ impl App {
             update_error: Default::default(),
             toast: std::env::args()
                 .any(|a| a == update::UPDATED)
-                .then(|| (Instant::now() + Duration::from_millis(1300), format!("Pronto! Você está na versão {}.", update::VERSION))),
+                .then(|| (Instant::now() + Duration::from_millis(1300), msg!("Pronto! Você está na versão {v}.", "Done! You are on version {v}."))),
             copied: None,
             link_since: None,
         };
         app.load();
-        TINT.set(THEMES[app.theme].1);
+        TINT.set(THEMES[app.theme].2);
         app
     }
 
@@ -346,6 +348,7 @@ impl App {
                 "fps" => self.custom_fps = n.clamp(1, 120),
                 "cursor" => self.cursor = n != 0,
                 "tema" => self.theme = (n as usize).min(THEMES.len() - 1),
+                "idioma" => lang::set(v == "en"),
                 "device" => self.saved_device = Some(v.to_string()),
                 _ => {}
             }
@@ -363,8 +366,8 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\ndevice={device}\n",
-                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\ndevice={device}\n",
+                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en")
                 ),
             );
         }
@@ -403,7 +406,8 @@ impl App {
     fn pick(&mut self, s: Source) {
         self.apps = matches!(s.target, Target::Window(_));
         if self.session.is_some() && self.source.as_ref().map(|c| c.target) != Some(s.target) {
-            self.toast = Some((Instant::now(), format!("Agora no ar: {}. O link é o mesmo.", s.title)));
+            let name = s.name();
+            self.toast = Some((Instant::now(), msg!("Agora no ar: {name}. O link é o mesmo.", "Now live: {name}. The link is the same.")));
         }
         self.source = Some(s);
         self.apply();
@@ -430,7 +434,7 @@ impl App {
     fn stop(&mut self) {
         if let Some(s) = self.session.take() {
             s.finish();
-            self.toast = Some((Instant::now(), "Transmissão encerrada. O próximo link será outro.".into()));
+            self.toast = Some((Instant::now(), msg!("Transmissão encerrada. O próximo link será outro.", "Stream ended. The next link will be a new one.")));
         }
     }
 
@@ -740,6 +744,38 @@ fn pill(ui: &Ui, p: &Painter, min: Pos2, id: impl std::hash::Hash + std::fmt::De
     (t.r, rect)
 }
 
+/// Bandeirinha do Brasil ou dos Estados Unidos (o Windows não tem esses emojis).
+fn flag(p: &Painter, c: Pos2, usa: bool) {
+    let r = Rect::from_center_size(c, vec2(22.0, 15.0));
+    let round = |nw, ne, sw, se| CornerRadius { nw, ne, sw, se };
+    let blue = Color32::from_rgb(0, 39, 118);
+    if usa {
+        p.rect_filled(r, 3.0, Color32::WHITE);
+        let h = r.height() / 7.0;
+        for i in (0..7).step_by(2) {
+            let corners = match i {
+                0 => round(3, 3, 0, 0),
+                6 => round(0, 0, 3, 3),
+                _ => CornerRadius::ZERO,
+            };
+            let stripe = Rect::from_min_size(r.min + vec2(0.0, i as f32 * h), vec2(r.width(), h));
+            p.rect_filled(stripe, corners, Color32::from_rgb(191, 10, 48));
+        }
+        p.rect_filled(Rect::from_min_size(r.min, vec2(10.0, h * 4.0)), round(3, 0, 0, 0), blue);
+        for i in 0..6 {
+            let q = r.min + vec2(2.0 + (i % 3) as f32 * 3.0, 2.6 + (i / 3) as f32 * 3.4);
+            p.circle_filled(q, 0.7, Color32::WHITE);
+        }
+    } else {
+        p.rect_filled(r, 3.0, Color32::from_rgb(0, 151, 57));
+        let diamond = [[-9.0, 0.0], [0.0, -6.0], [9.0, 0.0], [0.0, 6.0]].map(|v| c + vec2(v[0], v[1]));
+        p.add(Shape::convex_polygon(diamond.to_vec(), Color32::from_rgb(254, 221, 0), Stroke::NONE));
+        p.circle_filled(c, 3.3, blue);
+        p.line_segment([c + vec2(-3.0, -0.6), c + vec2(3.0, 0.8)], Stroke::new(0.9, Color32::WHITE));
+    }
+    p.rect_stroke(r, 3.0, Stroke::new(1.0, black(0.25)), StrokeKind::Inside);
+}
+
 /// Etiqueta sem clique.
 fn tag(p: &Painter, min: Pos2, text: &str, dot: Option<Color32>) -> Rect {
     let g = p.layout_no_wrap(text.into(), bold(13.0), INK);
@@ -793,7 +829,7 @@ impl eframe::App for App {
             self.glow.t += dt.min(0.1) * Glow::SPEED;
             ctx.request_repaint_after(Glow::FRAME);
         }
-        let (now, goal) = (TINT.get(), THEMES[self.theme].1);
+        let (now, goal) = (TINT.get(), THEMES[self.theme].2);
         if now != goal {
             // Troca suave de cor, em uns 0,4 s.
             let k = (dt.min(0.1) * 9.0).min(1.0);
@@ -818,6 +854,7 @@ impl eframe::App for App {
             let main = Rect::from_min_max(pos2(side.max.x, full.min.y), full.max);
             self.sidebar(ui, side);
             self.main(ui, main);
+            self.language_box(ui, full);
         }
         window_buttons(ui, full, big);
         if !big {
@@ -844,7 +881,7 @@ const RADIUS: u8 = 22;
 /// Minimizar, maximizar e fechar, desenhados sobre o fundo do programa.
 fn window_buttons(ui: &Ui, full: Rect, big: bool) {
     let p = ui.painter();
-    for (i, name) in ["Fechar", if big { "Restaurar" } else { "Maximizar" }, "Minimizar"].into_iter().enumerate() {
+    for (i, name) in [tr("Fechar", "Close"), if big { tr("Restaurar", "Restore") } else { tr("Maximizar", "Maximize") }, tr("Minimizar", "Minimize")].into_iter().enumerate() {
         let c = pos2(full.max.x - 24.0 - 19.0 - i as f32 * 44.0, full.min.y + 28.0);
         let r = Rect::from_center_size(c, vec2(38.0, 32.0));
         let t = touch(ui, r, ("janela", i), name, false);
@@ -954,9 +991,9 @@ impl App {
             None => "",
         };
         let items = [
-            (Page::Source, Icon::Apps, "Tela e apps", count),
-            (Page::Quality, Icon::Gauge, "Qualidade", self.quality().height.to_string() + "p"),
-            (Page::Device, Icon::Chip, "Desempenho", device.to_string()),
+            (Page::Source, Icon::Apps, tr("Tela e apps", "Screen and apps"), count),
+            (Page::Quality, Icon::Gauge, tr("Qualidade", "Quality"), self.quality().height.to_string() + "p"),
+            (Page::Device, Icon::Chip, tr("Desempenho", "Performance"), device.to_string()),
         ];
         let top = area.min.y + 84.0;
         let idx = items.iter().position(|i| i.0 == self.page).unwrap();
@@ -981,10 +1018,11 @@ impl App {
 
         // Temas: uma bolinha para cada cor.
         let y = top + 3.0 * 56.0 + 26.0;
-        let mut shown = THEMES[self.theme].0;
-        for (i, (name, tint)) in THEMES.into_iter().enumerate() {
+        let mut shown = tr(THEMES[self.theme].0, THEMES[self.theme].1);
+        for (i, (pt, en, tint)) in THEMES.into_iter().enumerate() {
+            let name = tr(pt, en);
             let c = pos2(x + 27.0 + i as f32 * 43.0, y + 34.0);
-            let t = touch(ui, Rect::from_center_size(c, Vec2::splat(40.0)), ("tema", i), &format!("Tema {name}"), i == self.theme);
+            let t = touch(ui, Rect::from_center_size(c, Vec2::splat(40.0)), ("tema", i), msg!("Tema {name}", "{name} theme").text(), i == self.theme);
             let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("tema-on", i)), i == self.theme, 0.2));
             let r = 12.0 + t.hover - t.press;
             p.circle(c, r, if i == 0 { Color32::from_gray(16) } else { glow_tone(118.0, tint) }, Stroke::new(1.0, white(0.3)));
@@ -999,7 +1037,7 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
-        p.text(pos2(x + 14.0, y), Align2::LEFT_CENTER, "Tema", bold(13.5), SOFT);
+        p.text(pos2(x + 14.0, y), Align2::LEFT_CENTER, tr("Tema", "Theme"), bold(13.5), SOFT);
         p.text(pos2(area.max.x - 26.0, y), Align2::RIGHT_CENTER, shown, body(13.0), SOFT);
 
         // Cartão de baixo: começa e para a transmissão de qualquer página.
@@ -1009,15 +1047,15 @@ impl App {
         );
         let live = self.live_time();
         let ready = self.source.is_some() && self.device.is_some();
-        let name = if live.is_some() { "Parar transmissão" } else { "Transmitir" };
+        let name = if live.is_some() { tr("Parar transmissão", "Stop streaming") } else { tr("Transmitir", "Go live") };
         let t = touch(ui, card, "cartao", name, live.is_some());
         let fill = mix(shade(17, 18), shade(29, 31), t.hover);
         p.rect(card, 22.0, fill, Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
         focus_ring(&p, &t, card, 22.0);
         let (small, big) = match &live {
-            Some(time) => (format!("No ar há {time}"), "Parar"),
-            None if ready => ("Tudo pronto".into(), "Transmitir"),
-            None => ("Falta escolher".into(), "Aplicativo"),
+            Some(time) => (msg!("No ar há {time}", "Live for {time}").to_string(), tr("Parar", "Stop")),
+            None if ready => (tr("Tudo pronto", "All set").into(), tr("Transmitir", "Go live")),
+            None => (tr("Falta escolher", "Still to pick").into(), tr("Aplicativo", "An app")),
         };
         p.text(card.min + vec2(20.0, 28.0), Align2::LEFT_CENTER, small, body(13.5), DIM);
         p.text(card.min + vec2(20.0, 50.0), Align2::LEFT_CENTER, big, head(16.5), INK);
@@ -1035,6 +1073,35 @@ impl App {
         self.update_button(ui, &p, Rect::from_min_max(pos2(card.min.x, card.min.y - 60.0), pos2(card.max.x, card.min.y - 10.0)));
     }
 
+    /// Caixinha no canto: português ou inglês, na hora.
+    fn language_box(&mut self, ui: &Ui, full: Rect) {
+        let p = ui.painter();
+        let names = [("Português", false), ("English", true)];
+        let wide = names.map(|(n, _)| p.layout_no_wrap(n.into(), bold(13.0), INK).size().x + 52.0);
+        let size = vec2(wide[0] + wide[1] + 8.0, 40.0);
+        let area = Rect::from_min_size(full.max - vec2(24.0, 22.0) - size, size);
+        // Segura o clique que cairia no cartão de baixo.
+        ui.interact(area, Id::unique("idioma"), Sense::click());
+        p.rect(area, 20.0, shade(20, 22), Stroke::new(1.0, white(0.12)), StrokeKind::Inside);
+        let mut x = area.min.x + 4.0;
+        for (i, (name, en)) in names.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(x, area.min.y + 4.0), vec2(wide[i], 32.0));
+            x = r.max.x;
+            let on = lang::english() == en;
+            let t = touch(ui, r, ("idioma", i), name, on);
+            let k = ease(ui.ctx().animate_bool_with_time(Id::unique(("idioma-on", i)), on, 0.2));
+            p.rect_filled(r, 16.0, mix(white(0.07 * t.hover), Color32::WHITE, k));
+            focus_ring(p, &t, r, 16.0);
+            flag(p, pos2(r.min.x + 23.0, r.center().y), en);
+            p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, name, bold(13.0), mix(SOFT, BG, k));
+            if t.r.clicked() && !on {
+                lang::set(en);
+                self.save();
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
     /// Só aparece quando há versão nova no GitHub.
     fn update_button(&mut self, ui: &Ui, p: &Painter, r: Rect) {
         if let Some(e) = self.update_error.lock().unwrap().take() {
@@ -1046,8 +1113,8 @@ impl App {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 return;
             }
-            update::State::Available(v) => (format!("Atualizar para {v}"), None, v),
-            update::State::Downloading(v, k) => (format!("Baixando… {:.0}%", k * 100.0), Some(k), v),
+            update::State::Available(v) => (msg!("Atualizar para {v}", "Update to {v}").to_string(), None, v),
+            update::State::Downloading(v, k) => (format!("{} {:.0}%", tr("Baixando…", "Downloading…"), k * 100.0), Some(k), v),
         };
         let t = touch(ui, r, "atualizar", &text, false);
         let t_in = ease(ui.ctx().animate_bool_with_time(Id::unique("atualizar-surge"), true, 0.4));
@@ -1067,7 +1134,7 @@ impl App {
         p.text(pos2(r.min.x + 48.0, r.center().y), Align2::LEFT_CENTER, &text, bold(14.5), ink);
         if t.r.clicked() && done.is_none() {
             if self.session.is_some() {
-                self.toast = Some((Instant::now(), "Pare a transmissão para atualizar: o programa precisa reabrir.".into()));
+                self.toast = Some((Instant::now(), msg!("Pare a transmissão para atualizar: o programa precisa reabrir.", "Stop streaming to update: the app has to reopen.")));
                 return;
             }
             let (ctx, slot) = (ui.ctx().clone(), self.update_error.clone());
@@ -1149,8 +1216,8 @@ impl App {
                 put(format!("{:.0} fps · {:.1} Mbps · {}", st.fps, st.mbps, st.encoder), None);
             }
             if on_air {
-                put(if *viewers == 1 { "1 assistindo".into() } else { format!("{viewers} assistindo") }, None);
-                put("AO VIVO".into(), Some(LIVE));
+                put(format!("{viewers} {}", tr("assistindo", "watching")), None);
+                put(tr("AO VIVO", "LIVE").into(), Some(LIVE));
             }
         }
 
@@ -1158,8 +1225,8 @@ impl App {
         let ready = self.source.is_some() && self.device.is_some();
         let by = r.max.y - 60.0;
         let title = match &self.source {
-            Some(s) => s.title.clone(),
-            None => "Escolha um aplicativo".into(),
+            Some(s) => s.name().to_string(),
+            None => tr("Escolha um aplicativo", "Pick an app").into(),
         };
         let size = (r.width() / 22.0).clamp(24.0, 38.0);
         let g = fit(&p, &title, head(size), INK, r.width() - pad * 2.0, 2);
@@ -1167,7 +1234,7 @@ impl App {
 
         match &status {
             None => {
-                let b = Pill { text: "Transmitir", icon: Some(Icon::Play), on: true, h: 46.0, font: 15.5 };
+                let b = Pill { text: tr("Transmitir", "Go live"), icon: Some(Icon::Play), on: true, h: 46.0, font: 15.5 };
                 let w = pill_width(&p, &b);
                 let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "transmitir", b, ready);
                 if resp.clicked() && ready {
@@ -1175,9 +1242,9 @@ impl App {
                 }
                 // Só avisa sobre o som quando a transmissão ficaria muda.
                 let note = match &self.source {
-                    Some(s) if crate::procs::is_discord(&s.detail) => "Sem som: o Discord nunca é gravado",
+                    Some(s) if crate::procs::is_discord(&s.detail) => tr("Sem som: o Discord nunca é gravado", "No sound: Discord is never recorded"),
                     Some(_) => "",
-                    None => "Clique em uma janela aqui embaixo",
+                    None => tr("Clique em uma janela aqui embaixo", "Click a window down here"),
                 };
                 let mut x = r.min.x + pad;
                 if !note.is_empty() {
@@ -1188,7 +1255,7 @@ impl App {
                 }
             }
             Some((st, _)) => {
-                let stop = Pill { text: "Parar", icon: Some(Icon::Stop), on: false, h: 46.0, font: 15.0 };
+                let stop = Pill { text: tr("Parar", "Stop"), icon: Some(Icon::Stop), on: false, h: 46.0, font: 15.0 };
                 let w = pill_width(&p, &stop);
                 let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "parar", stop, true);
                 if resp.clicked() {
@@ -1214,7 +1281,7 @@ impl App {
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
-            let text = if st.error.is_some() { "Sem link" } else { st.step.as_str() };
+            let text = if st.error.is_some() { tr("Sem link", "No link") } else { st.step.text() };
             let dx = if st.error.is_some() { 20.0 } else { 80.0 };
             p.text(pos2(r.min.x + dx, r.center().y), Align2::LEFT_CENTER, text, bold(14.5), INK);
             return;
@@ -1225,7 +1292,7 @@ impl App {
         }
         let copied = self.copied.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
         let b = Pill {
-            text: if copied { "Copiado" } else { "Copiar link" },
+            text: if copied { tr("Copiado", "Copied") } else { tr("Copiar link", "Copy link") },
             icon: Some(if copied { Icon::Check } else { Icon::Copy }),
             on: true,
             h: 38.0,
@@ -1286,7 +1353,7 @@ impl App {
     /// "Tela inteira" ou "Aplicativo / jogo", na linha do título.
     fn kind_switch(&mut self, ui: &Ui, row: Rect) {
         let p = ui.painter().clone();
-        let kinds = [("Tela inteira", false), ("Aplicativo / jogo", true)];
+        let kinds = [(tr("Tela inteira", "Entire screen"), false), (tr("Aplicativo / jogo", "App / game"), true)];
         let make = |text, on| Pill { text, icon: None, on, h: 36.0, font: 14.0 };
         let total: f32 = kinds.iter().map(|k| pill_width(&p, &make(k.0, false)) + 8.0).sum();
         // Posição fixa, depois do maior título: os botões não pulam ao trocar.
@@ -1312,19 +1379,20 @@ impl App {
         let list = if self.apps { self.windows.clone() } else { self.screens.clone() };
         let row = if self.apps {
             let n = list.len();
-            self.heading(ui, "Janelas abertas", &if n == 1 { "1 janela".into() } else { format!("{n} janelas") })
+            self.heading(ui, tr("Janelas abertas", "Open windows"), &format!("{n} {}", if n == 1 { tr("janela", "window") } else { tr("janelas", "windows") }))
         } else {
-            self.heading(ui, if list.len() > 1 { "Suas telas" } else { "Sua tela" }, "")
+            self.heading(ui, if list.len() > 1 { tr("Suas telas", "Your screens") } else { tr("Sua tela", "Your screen") }, "")
         };
         self.kind_switch(ui, row);
         if list.is_empty() {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
-            ui.painter().text(r.left_top() + vec2(4.0, 10.0), Align2::LEFT_TOP, "Abra um aplicativo ou jogo e ele aparece aqui.", body(15.0), DIM);
+            ui.painter().text(r.left_top() + vec2(4.0, 10.0), Align2::LEFT_TOP, tr("Abra um aplicativo ou jogo e ele aparece aqui.", "Open an app or game and it shows up here."), body(15.0), DIM);
         }
         self.grid(ui, list.len(), 236.0, |w| w * 9.0 / 16.0 + 56.0, |app, ui, r, p, i| {
             let s = &list[i];
+            let name = s.name();
             let on = app.source.as_ref().is_some_and(|c| c.target == s.target);
-            let t = touch(ui, r, ("fonte", s.target), &s.title, on);
+            let t = touch(ui, r, ("fonte", s.target), name.text(), on);
             let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("sel", s.target)), on, 0.22));
             let img = Rect::from_min_size(r.min, vec2(r.width(), r.width() * 9.0 / 16.0));
             let img = img.shrink(t.press * 3.0).translate(vec2(0.0, -2.0 * t.hover));
@@ -1337,7 +1405,7 @@ impl App {
                 picture(p, img, 16, tex, 1.0 + 0.05 * t.hover, mix(Color32::TRANSPARENT, tint, light));
             }
             if s.minimized {
-                p.text(img.center(), Align2::CENTER_CENTER, "Minimizada", bold(13.5), DIM);
+                p.text(img.center(), Align2::CENTER_CENTER, tr("Minimizada", "Minimized"), bold(13.5), DIM);
             }
             let edge = mix(white(0.07 + 0.12 * t.hover), Color32::WHITE, sel);
             p.rect_stroke(img, 16.0, Stroke::new(1.0 + 1.2 * sel, edge), StrokeKind::Inside);
@@ -1348,13 +1416,13 @@ impl App {
             }
             focus_ring(p, &t, img, 16.0);
             let y = r.min.y + r.width() * 9.0 / 16.0 + 18.0;
-            label(p, pos2(r.min.x + 4.0, y), Align2::LEFT_CENTER, &s.title, bold(14.5), mix(Color32::from_rgb(200, 200, 205), INK, t.hover.max(sel)), r.width() - 8.0);
+            label(p, pos2(r.min.x + 4.0, y), Align2::LEFT_CENTER, name.text(), bold(14.5), mix(Color32::from_rgb(200, 200, 205), INK, t.hover.max(sel)), r.width() - 8.0);
             label(p, pos2(r.min.x + 4.0, y + 19.0), Align2::LEFT_CENTER, &s.detail, body(12.5), DIM, r.width() - 8.0);
             if t.r.clicked() {
                 app.pick(s.clone());
             }
         });
-        ui.add_space(16.0);
+        ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
     }
 
     /// Caixa de escolha: branca quando marcada, como os filtros do site de referência.
@@ -1380,7 +1448,7 @@ impl App {
     }
 
     fn qualities(&mut self, ui: &mut Ui) {
-        self.heading(ui, "Qualidade", "Pode mudar no meio da transmissão");
+        self.heading(ui, tr("Qualidade", "Quality"), tr("Pode mudar no meio da transmissão", "You can change it while live"));
         self.grid(ui, 4, 176.0, |_| 142.0, |app, ui, r, p, i| {
             let (title, q) = match PRESETS.get(i) {
                 Some((n, q)) => (*n, *q),
@@ -1394,8 +1462,9 @@ impl App {
             } else {
                 format!("{} fps", q.fps)
             };
-            let note = format!("Usa {} Mbps de upload", (q.bitrate() as f32 / 1e6).round());
-            if Self::choice(ui, p, r, ("qualidade", i), app.preset == i, title, &sub, &note).clicked() {
+            let up = (q.bitrate() as f32 / 1e6).round();
+            let note = msg!("Usa {up} Mbps de upload", "Uses {up} Mbps of upload");
+            if Self::choice(ui, p, r, ("qualidade", i), app.preset == i, title, &sub, note.text()).clicked() {
                 app.preset = i;
                 app.apply();
             }
@@ -1419,18 +1488,18 @@ impl App {
             }
             self.fps_slider(ui, &p, Rect::from_min_max(pos2(r.min.x + 20.0, r.min.y + 78.0), pos2(r.max.x - 20.0, r.max.y - 18.0)));
         }
-        ui.add_space(16.0);
+        ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
     }
 
     fn fps_slider(&mut self, ui: &mut Ui, p: &Painter, r: Rect) {
         let y = r.center().y;
-        p.text(pos2(r.min.x, y), Align2::LEFT_CENTER, "Quadros por segundo", bold(14.0), INK);
+        p.text(pos2(r.min.x, y), Align2::LEFT_CENTER, tr("Quadros por segundo", "Frames per second"), bold(14.0), INK);
         let field = Rect::from_center_size(pos2(r.max.x - 34.0, y), vec2(68.0, 38.0));
         let track = Rect::from_min_max(pos2(r.min.x + 172.0, y - 14.0), pos2(field.min.x - 20.0, y + 14.0));
         let before = self.custom_fps;
         let id = Id::unique("fps");
         let resp = ui.interact(track, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
-        resp.widget_info(|| WidgetInfo::slider(true, before as f64, "Quadros por segundo"));
+        resp.widget_info(|| WidgetInfo::slider(true, before as f64, tr("Quadros por segundo", "Frames per second")));
         if let Some(pos) = resp.interact_pointer_pos() {
             let k = ((pos.x - track.min.x) / track.width()).clamp(0.0, 1.0);
             self.custom_fps = (1.0 + k * 119.0).round() as u32;
@@ -1458,17 +1527,17 @@ impl App {
     }
 
     fn devices(&mut self, ui: &mut Ui) {
-        self.heading(ui, "Quem faz o trabalho", "Pode mudar no meio da transmissão");
+        self.heading(ui, tr("Quem faz o trabalho", "Who does the work"), tr("Pode mudar no meio da transmissão", "You can change it while live"));
         let gpus = self.gpus.clone();
         self.grid(ui, gpus.len() + 1, 250.0, |_| 142.0, |app, ui, r, p, i| {
             let (dev, title, sub, note) = match gpus.get(i) {
                 Some(g) => (
                     Device::Gpu(g.luid),
                     g.name.as_str(),
-                    if g.dedicated { "GPU dedicada" } else { "GPU integrada" },
-                    "Mais leve: usa o chip de vídeo da placa",
+                    if g.dedicated { tr("GPU dedicada", "Dedicated GPU") } else { tr("GPU integrada", "Integrated GPU") },
+                    tr("Mais leve: usa o chip de vídeo da placa", "Lighter: uses the GPU's video chip"),
                 ),
-                None => (Device::Cpu, "Processador", "CPU", "Pesa mais. Use se a placa falhar"),
+                None => (Device::Cpu, tr("Processador", "Processor"), "CPU", tr("Pesa mais. Use se a placa falhar", "Heavier. Use it if the GPU fails")),
             };
             if Self::choice(ui, p, r, ("placa", i), app.device == Some(dev), title, sub, note).clicked() {
                 app.device = Some(dev);
@@ -1476,11 +1545,11 @@ impl App {
             }
         });
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
-        let t = touch(ui, r, "cursor", "Mostrar o cursor do mouse", self.cursor);
+        let t = touch(ui, r, "cursor", tr("Mostrar o cursor do mouse", "Show the mouse cursor"), self.cursor);
         let p = ui.painter();
         p.rect(r, 20.0, mix(shade(13, 14), shade(24, 26), t.hover), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
         focus_ring(p, &t, r, 20.0);
-        p.text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, "Mostrar o cursor do mouse", bold(14.5), INK);
+        p.text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, tr("Mostrar o cursor do mouse", "Show the mouse cursor"), bold(14.5), INK);
         let k = ease(ui.ctx().animate_bool_with_time(Id::unique("cursor-on"), self.cursor, 0.18));
         let sw = Rect::from_center_size(pos2(r.max.x - 44.0, r.center().y), vec2(46.0, 26.0));
         p.rect_filled(sw, 13.0, mix(shade(52, 56), Color32::WHITE, k));
@@ -1489,7 +1558,7 @@ impl App {
             self.cursor = !self.cursor;
             self.apply();
         }
-        ui.add_space(16.0);
+        ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
     }
 
     fn toasts(&mut self, ui: &Ui, full: Rect) {
@@ -1514,9 +1583,9 @@ impl App {
         let layer = LayerId::new(Order::Foreground, Id::unique("aviso"));
         let mut p = ui.ctx().layer_painter(layer);
         p.set_opacity(k);
-        let g = fit(&p, &text, bold(14.0), BG, 520.0, 3);
+        let g = fit(&p, text.text(), bold(14.0), BG, 520.0, 3);
         let size = g.size() + vec2(40.0, 24.0);
-        let r = Rect::from_center_size(pos2(full.center().x + 120.0, full.max.y - 26.0 - size.y / 2.0 + (1.0 - k) * 16.0), size);
+        let r = Rect::from_center_size(pos2(full.center().x + 120.0, full.max.y - 74.0 - size.y / 2.0 + (1.0 - k) * 16.0), size);
         p.rect_filled(r, 20.0, Color32::WHITE);
         p.galley(r.min + vec2(20.0, 12.0), g, BG);
         let wait = if !sticky && (age < 0.3 || age > life - 0.4) { 16 } else { 200 };

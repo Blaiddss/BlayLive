@@ -95,7 +95,17 @@ video,canvas{transition:opacity .3s}.covered video,.covered canvas{opacity:.18}[
 </div>
 <script>
 'use strict';
+// Português para navegador em português; inglês para os outros.
+const PT=/^pt/i.test(navigator.language),tr=(pt,en)=>PT?pt:en;
 const $=id=>document.getElementById(id), v=$('v'), cv=$('c'), stage=$('stage');
+if(!PT){
+  document.documentElement.lang='en';document.title='BlayLive · Live';
+  const put=(q,t)=>document.querySelector(q).textContent=t,name=(id,t)=>$(id).setAttribute('aria-label',t);
+  put('#ct','Connecting');put('#state','Connecting');put('#unmute','Turn on sound');
+  put('#menu .item span','Quality');put('#menu h4','Picture');put('[data-v="0"]','Fit');put('[data-v="1"]','Fill');
+  put('#statsbtn span','Statistics');put('#statsv','Off');
+  name('mute','Sound (M)');name('vol','Volume');name('gear','Settings');name('pip','Mini player (I)');name('fs','Full screen (F)');
+}
 const ICON={
   on:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.2 6.3a8 8 0 0 1 0 11.4"/></svg>',
   off:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>'
@@ -106,8 +116,9 @@ let vol=+store.get('vol','1'),muted=false;
 let ws,cfg=null,ended=false,live=false,tries=0,firstFail=0,bytes=0,shown=0,skipped=0,lastAck=0,got=null;
 
 function say(title,text='',loading=false){stage.classList.toggle('covered',!!title);$('center').classList.toggle('off',!title);$('ct').textContent=title||'';$('cp').textContent=text;$('load').style.display=loading?'flex':'none'}
+function noVideo(){ended=true;say(tr('Vídeo não suportado','Video not supported'),tr('Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.','This browser cannot play H.264. Try an up-to-date Chrome, Edge or Safari.'))}
 function badge(t,on){$('state').textContent=t;$('badge').classList.toggle('live',!!on)}
-function onAir(){if(live||ended)return;live=true;say('');badge('Ao vivo',true);wake()}
+function onAir(){if(live||ended)return;live=true;say('');badge(tr('Ao vivo','Live'),true);wake()}
 
 // O BlayLive manda sempre o mesmo formato (src/mp4.rs), então a posição de cada campo é fixa.
 function parse(b){
@@ -133,7 +144,7 @@ const direct={
   fail(e){console.warn(e);
     if(!this.soft){this.soft=true;this.open();send('k')}
     else if(MS){engine=buffered;cv.hidden=true;try{ws.close()}catch{}}
-    else{ended=true;say('Vídeo não suportado','Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.')}},
+    else noVideo()},
   draw(f){
     const t=this.sentAt.get(f.timestamp);if(t){this.delay+=(performance.now()-t-this.delay)*.1;this.sentAt.delete(f.timestamp)}
     if(cv.width!==f.displayWidth||cv.height!==f.displayHeight){cv.width=f.displayWidth;cv.height=f.displayHeight}
@@ -168,8 +179,8 @@ const direct={
     c.resume().catch(()=>{});setTimeout(()=>c.onstatechange(),300)},
   apply(){if(this.gain)this.gain.gain.value=muted?0:vol*vol;if(!muted&&live)this.ctx?.resume().catch(()=>{})},
   reset(){try{this.dec?.close()}catch{}this.dec=null;this.wait=true},
-  stats(){return`Atraso      ${this.delay.toFixed(0)} ms para abrir o quadro
-Som         ${(this.level/48).toFixed(0)} ms de folga`}
+  stats(){return`${tr('Atraso      ','Delay       ')}${this.delay.toFixed(0)} ms ${tr('para abrir o quadro','to decode a frame')}
+${tr('Som         ','Sound       ')}${(this.level/48).toFixed(0)} ms ${tr('de folga','buffered')}`}
 };
 // Toca o som com a menor folga que não picota: cresce se a rede falhar e volta a diminuir depois.
 function worklet(){
@@ -207,7 +218,7 @@ const buffered={
     ms.addEventListener('sourceopen',()=>{
       if(ms!==this.ms||this.sb.v)return;
       try{this.sb.v=ms.addSourceBuffer('video/mp4; codecs="'+cfg.codec+'"');this.sb.a=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"')}
-      catch(e){ended=true;say('Vídeo não suportado','Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.');return}
+      catch(e){noVideo();return}
       for(const k of['v','a']){this.sb[k].addEventListener('updateend',()=>{this.begin();this.pump(k)});this.sb[k].addEventListener('error',()=>this.broken())}
       this.pump('v');this.pump('a')})},
   broken(){this.dead=true;try{ws.close()}catch{}},
@@ -237,7 +248,7 @@ const buffered={
     v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(2)},
   start(){},apply(){v.volume=vol;v.muted=muted;if(!muted)$('unmute').classList.remove('on')},
   reset(){this.dead=true},
-  stats(){const y=v.getVideoPlaybackQuality?.();if(y){shown=y.totalVideoFrames-(this.n||0);this.n=y.totalVideoFrames}return`Atraso      ${((this.edge()-v.currentTime)*1000).toFixed(0)} ms no player`}
+  stats(){const y=v.getVideoPlaybackQuality?.();if(y){shown=y.totalVideoFrames-(this.n||0);this.n=y.totalVideoFrames}return`${tr('Atraso      ','Delay       ')}${((this.edge()-v.currentTime)*1000).toFixed(0)} ms ${tr('no player','in the player')}`}
 };
 setInterval(()=>{if(engine===buffered)buffered.tick()},100);
 
@@ -265,7 +276,7 @@ function connect(){
     if(me!==ws)return;
     if(typeof e.data==='string'){const m=JSON.parse(e.data);
       if(m.t==='cfg'){tries=0;firstFail=0;cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps'}
-      else if(m.t==='n'){const p=$('people');p.hidden=false;p.textContent=m.n===1?'1 assistindo':m.n+' assistindo'}
+      else if(m.t==='n'){const p=$('people');p.hidden=false;p.textContent=m.n+tr(' assistindo',' watching')}
       else if(m.t==='end'){ended=true;finish()}
       return}
     bytes+=e.data.byteLength;
@@ -277,22 +288,22 @@ function connect(){
   ws.onclose=()=>{
     if(ended||me!==ws)return;
     live=false;firstFail=firstFail||Date.now();
-    if(Date.now()-firstFail>45000){ended=true;say('Transmissão fora do ar','Quem transmite pode ter perdido a internet ou encerrado. Peça um link novo.');badge('Fora do ar');return}
-    say('Reconectando','',true);badge('Reconectando');
+    if(Date.now()-firstFail>45000){ended=true;say(tr('Transmissão fora do ar','Stream offline'),tr('Quem transmite pode ter perdido a internet ou encerrado. Peça um link novo.','The streamer may have lost their connection or stopped. Ask for a new link.'));badge(tr('Fora do ar','Offline'));return}
+    say(tr('Reconectando','Reconnecting'),'',true);badge(tr('Reconectando','Reconnecting'));
     setTimeout(connect,Math.min(4000,300*2**tries++));
   };
 }
-function finish(){say('A transmissão acabou','Obrigado por assistir.');badge('Encerrada');$('people').hidden=true;$('unmute').classList.remove('on');v.pause();direct.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
+function finish(){say(tr('A transmissão acabou','The stream has ended'),tr('Obrigado por assistir.','Thanks for watching.'));badge(tr('Encerrada','Ended'));$('people').hidden=true;$('unmute').classList.remove('on');v.pause();direct.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
 
 setInterval(()=>{
   const extra=engine.stats();
   if($('stats').classList.contains('on'))$('stats').textContent=
-`Imagem      ${cfg?.w??0}×${cfg?.h??0}
-Quadros     ${shown}/s
-Rede        ${(bytes*8/1e6).toFixed(1)} Mbps
+`${tr('Imagem      ','Picture     ')}${cfg?.w??0}×${cfg?.h??0}
+${tr('Quadros     ','Frames      ')}${shown}/s
+${tr('Rede        ','Network     ')}${(bytes*8/1e6).toFixed(1)} Mbps
 ${extra}
-Saltos      ${skipped}
-Modo        ${engine===direct?'direto':'reserva'}`;
+${tr('Saltos      ','Skips       ')}${skipped}
+${tr('Modo        ','Mode        ')}${engine===direct?tr('direto','direct'):tr('reserva','fallback')}`;
   bytes=0;shown=0;
 },1000);
 
@@ -328,7 +339,7 @@ $('fs').onclick=full;$('pip').onclick=mini;
 $('mute').onclick=()=>sound(muted||!vol);$('unmute').onclick=()=>sound(true);
 $('vol').oninput=e=>volume(e.target.value/100);
 $('gear').onclick=()=>menu(!menuOn());
-$('statsbtn').onclick=()=>{$('statsv').textContent=$('stats').classList.toggle('on')?'Ligadas':'Desligadas'};
+$('statsbtn').onclick=()=>{$('statsv').textContent=$('stats').classList.toggle('on')?tr('Ligadas','On'):tr('Desligadas','Off')};
 for(const x of[v,cv]){
   x.onclick=()=>{if(menuOn())return menu(false);if(matchMedia('(hover:none)').matches&&!stage.classList.contains('idle'))stage.classList.add('idle');else wake()};
   x.ondblclick=full}
@@ -338,10 +349,10 @@ document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const onRange=e.
   if(f){e.preventDefault();f();wake()}};
 
 v.disableRemotePlayback=true;v.volume=vol;
-icons();marks();wake();say('Conectando','',true);
+icons();marks();wake();say(tr('Conectando','Connecting'),'',true);
 choose().then(()=>{
   if(engine===direct||MS)connect();
-  else{ended=true;say('Atualize o navegador','Para assistir no iPhone é preciso iOS 17.1 ou mais novo. No Android e no computador, use o Chrome.');badge('Sem suporte')}
+  else{ended=true;say(tr('Atualize o navegador','Update your browser'),tr('Para assistir no iPhone é preciso iOS 17.1 ou mais novo. No Android e no computador, use o Chrome.','Watching on iPhone needs iOS 17.1 or newer. On Android and computers, use Chrome.'));badge(tr('Sem suporte','Not supported'))}
 });
 </script>
 </body>

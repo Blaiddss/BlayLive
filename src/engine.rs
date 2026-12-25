@@ -4,7 +4,8 @@ use crate::encoder::{Encoder, Packet, VideoConfig, AAC_CONFIG};
 use crate::gfx::{Gpu, Scaler};
 use crate::server::{self, Hub};
 use crate::tunnel::{self, Tunnel};
-use crate::{audio, mp4};
+use crate::lang::Msg;
+use crate::{audio, mp4, msg};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -54,10 +55,10 @@ impl Source {
 
 #[derive(Clone, Default, Debug)]
 pub struct Status {
-    pub step: String,
+    pub step: Msg,
     pub link: Option<String>,
-    pub error: Option<String>,
-    pub notice: Option<(Instant, String)>,
+    pub error: Option<Msg>,
+    pub notice: Option<(Instant, Msg)>,
     pub fps: f32,
     pub mbps: f32,
     pub encoder: String,
@@ -77,8 +78,8 @@ pub struct Shared {
 type Hub2 = Arc<Hub>;
 
 impl Shared {
-    pub fn notice(&self, text: impl Into<String>) {
-        self.status.lock().unwrap().notice = Some((Instant::now(), text.into()));
+    pub fn notice(&self, text: Msg) {
+        self.status.lock().unwrap().notice = Some((Instant::now(), text));
     }
 
     pub fn status(&self) -> Status {
@@ -105,9 +106,9 @@ impl Shared {
 }
 
 /// Começa uma transmissão nova, sempre com um código novo.
-pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, String> {
+pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, Msg> {
     let hub = Arc::new(Hub::new(tunnel::new_code(), mp4::audio_init(&AAC_CONFIG)));
-    let port = server::start(hub.clone()).map_err(|e| format!("Não consegui abrir o servidor: {e}"))?;
+    let port = server::start(hub.clone()).map_err(|e| msg!("Não consegui abrir o servidor: {e}", "Could not start the server: {e}"))?;
     let sh = Arc::new(Shared {
         hub,
         clock: Instant::now(),
@@ -115,7 +116,7 @@ pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, String> {
         wanted: Mutex::new(wanted),
         version: AtomicU64::new(1),
         status: Mutex::new(Status {
-            step: "Preparando".into(),
+            step: msg!("Preparando", "Getting ready"),
             ..Default::default()
         }),
         port,
@@ -123,7 +124,7 @@ pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, String> {
     let s = sh.clone();
     std::thread::spawn(move || {
         if let Err(e) = video(&s) {
-            s.status.lock().unwrap().error = Some(format!("A captura de vídeo parou: {e}"));
+            s.status.lock().unwrap().error = Some(msg!("A captura de vídeo parou: {e}", "Video capture stopped: {e}"));
         }
     });
     let s = sh.clone();
@@ -146,19 +147,19 @@ static TUNNEL: Mutex<Option<Tunnel>> = Mutex::new(None);
 fn open_tunnel(
     slot: &mut Option<Tunnel>,
     port: u16,
-    step: &dyn Fn(&str),
+    step: &dyn Fn(Msg),
     cancelled: &dyn Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), Msg> {
     if slot.as_mut().is_none_or(|t| !t.alive()) {
-        step("Criando o link");
+        step(msg!("Criando o link", "Creating the link"));
         *slot = None;
         *slot = Some(Tunnel::open(port)?);
     }
     let tunnel = slot.as_mut().unwrap();
     step(if tunnel.ready {
-        "Testando o link"
+        msg!("Testando o link", "Testing the link")
     } else {
-        "Liberando o link"
+        msg!("Liberando o link", "Activating the link")
     });
     let r = tunnel.verify(cancelled);
     if r.is_err() && !cancelled() {
@@ -179,11 +180,11 @@ pub fn prepare() {
 
 /// Confere se o link abre de verdade pela internet e só então mostra ao usuário.
 fn link(sh: &Shared) {
-    let step = |t: &str| sh.status.lock().unwrap().step = t.into();
+    let step = |t: Msg| sh.status.lock().unwrap().step = t;
     let stopped = || sh.stop.load(Relaxed);
-    step("Liberando o link");
+    step(msg!("Liberando o link", "Activating the link"));
     let mut slot = TUNNEL.lock().unwrap_or_else(|e| e.into_inner());
-    let mut last = String::new();
+    let mut last = Msg::default();
     for _ in 0..3 {
         if stopped() {
             return;
@@ -198,7 +199,10 @@ fn link(sh: &Shared) {
         let link = match tunnel::shorten(&long, &sh.hub.code) {
             Ok(short) => short.unwrap_or(long),
             Err(_) => {
-                sh.notice("O encurtador não respondeu, então desta vez o link é o completo.");
+                sh.notice(msg!(
+                    "O encurtador não respondeu, então desta vez o link é o completo.",
+                    "The link shortener did not answer, so this time you get the full link."
+                ));
                 long
             }
         };
@@ -206,7 +210,7 @@ fn link(sh: &Shared) {
         while !stopped() {
             if !tunnel.alive() {
                 sh.status.lock().unwrap().error =
-                    Some("O link caiu. Pare e comece de novo para gerar outro.".into());
+                    Some(msg!("O link caiu. Pare e comece de novo para gerar outro.", "The link went down. Stop and start again to get a new one."));
                 return;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -214,7 +218,7 @@ fn link(sh: &Shared) {
         return;
     }
     if !stopped() {
-        sh.status.lock().unwrap().error = Some(format!("Não consegui criar o link: {last}"));
+        sh.status.lock().unwrap().error = Some(msg!("Não consegui criar o link: {last}", "Could not create the link: {last}"));
     }
 }
 /// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
@@ -336,10 +340,11 @@ impl Pipeline {
             match Encoder::new(&gpu, hw, cfg) {
                 Ok(enc) => {
                     if i > 0 {
+                        let (h, f) = (q.height, q.fps);
                         sh.notice(if hw.is_some() {
-                            format!("Sua placa não codifica {}p a {} fps; usando {fps} fps.", q.height, q.fps)
+                            msg!("Sua placa não codifica {h}p a {f} fps; usando {fps} fps.", "Your GPU cannot encode {h}p at {f} fps; using {fps} fps.")
                         } else {
-                            format!("Sua placa não codifica {}p; usando o processador.", q.height)
+                            msg!("Sua placa não codifica {h}p; usando o processador.", "Your GPU cannot encode {h}p; using the CPU.")
                         });
                     }
                     sh.status.lock().unwrap().encoder =
@@ -421,7 +426,7 @@ fn video(sh: &Shared) -> Result<(), String> {
                         has_image = false;
                         sent_header = Default::default();
                     }
-                    Err(e) => sh.notice(format!("Não deu para trocar a qualidade: {e}")),
+                    Err(e) => sh.notice(msg!("Não deu para trocar a qualidade: {e}", "Could not change the quality: {e}")),
                 }
             }
             if new.source.target != wanted.source.target || new.cursor != wanted.cursor {
@@ -440,7 +445,7 @@ fn video(sh: &Shared) -> Result<(), String> {
                     Ok(c) => cap = Some(c),
                     Err(e) if !warned_gone => {
                         warned_gone = true;
-                        sh.notice(format!("Não consegui capturar essa janela ({e})."));
+                        sh.notice(msg!("Não consegui capturar essa janela ({e}).", "Could not capture this window ({e})."));
                     }
                     Err(_) => {}
                 }
@@ -449,7 +454,7 @@ fn video(sh: &Shared) -> Result<(), String> {
         }
         if !warned_gone && !capture::alive(target) {
             warned_gone = true;
-            sh.notice("A janela foi fechada. Escolha outra: o link continua o mesmo.");
+            sh.notice(msg!("A janela foi fechada. Escolha outra: o link continua o mesmo.", "The window was closed. Pick another one: the link stays the same."));
         }
         let mut frame = cap.as_mut().and_then(|c| c.latest());
         if frame.is_some() {

@@ -1,5 +1,6 @@
 //! Atualização pelo GitHub: vê se saiu versão nova, baixa, confere e troca o próprio .exe.
 use crate::tunnel::agent_builder;
+use crate::{lang::Msg, msg};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -87,7 +88,7 @@ fn clean() {
 }
 
 /// Baixa e troca em segundo plano; `fail` recebe o motivo se não der.
-pub fn install(version: String, wake: impl Fn() + Send + 'static, fail: impl FnOnce(String) + Send + 'static) {
+pub fn install(version: String, wake: impl Fn() + Send + 'static, fail: impl FnOnce(Msg) + Send + 'static) {
     set(State::Downloading(version.clone(), 0.0));
     std::thread::spawn(move || {
         let progress = |k: f32| {
@@ -103,14 +104,14 @@ pub fn install(version: String, wake: impl Fn() + Send + 'static, fail: impl FnO
             Ok(()) => set(State::Replaced),
             Err(e) => {
                 set(State::Available(version.clone()));
-                fail(format!("Não consegui atualizar: {e}. A versão atual continua funcionando."));
+                fail(msg!("Não consegui atualizar: {e}. A versão atual continua funcionando.", "Could not update: {e}. The current version still works."));
             }
         }
         wake();
     });
 }
 
-fn download(site: &str, version: &str, progress: impl Fn(f32)) -> Result<Vec<u8>, String> {
+fn download(site: &str, version: &str, progress: impl Fn(f32)) -> Result<Vec<u8>, Msg> {
     let agent: ureq::Agent = agent_builder(900).build().into();
     let url = format!("{site}/releases/download/v{version}/BlayLive.exe");
     let text = |e: ureq::Error| e.to_string();
@@ -133,7 +134,7 @@ fn download(site: &str, version: &str, progress: impl Fn(f32)) -> Result<Vec<u8>
     }
     let want = sum.split_whitespace().next().unwrap_or("");
     if want.len() != 64 || !want.eq_ignore_ascii_case(&sha256(&data)) || !data.starts_with(b"MZ") {
-        return Err("o arquivo chegou incompleto ou diferente do publicado".into());
+        return Err(msg!("o arquivo chegou incompleto ou diferente do publicado", "the file arrived incomplete or different from the published one"));
     }
     Ok(data)
 }
@@ -146,9 +147,9 @@ fn sha256(data: &[u8]) -> String {
 }
 
 /// O Windows não deixa sobrescrever um programa aberto, mas deixa mudar o nome dele.
-fn replace(exe: &Path, data: &[u8]) -> Result<(), String> {
+fn replace(exe: &Path, data: &[u8]) -> Result<(), Msg> {
     let (new, old) = (beside(exe, ".novo"), beside(exe, ".antigo"));
-    let why = |e: std::io::Error| format!("a pasta do programa não aceita mudanças ({e})");
+    let why = |e: std::io::Error| msg!("a pasta do programa não aceita mudanças ({e})", "the program folder does not allow changes ({e})");
     std::fs::write(&new, data).map_err(why)?;
     let _ = std::fs::remove_file(&old);
     std::fs::rename(exe, &old).map_err(why)?;
@@ -159,12 +160,12 @@ fn replace(exe: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 /// Abre o programa novo; se ele não abrir, o antigo volta para o lugar.
-fn open(exe: &Path) -> Result<(), String> {
+fn open(exe: &Path) -> Result<(), Msg> {
     let args = std::env::args().skip(1).filter(|a| a != UPDATED);
     std::process::Command::new(exe).args(args).arg(UPDATED).spawn().map(|_| ()).map_err(|e| {
         let _ = std::fs::remove_file(exe);
         let _ = std::fs::rename(beside(exe, ".antigo"), exe);
-        format!("o programa novo não abriu ({e})")
+        msg!("o programa novo não abriu ({e})", "the new version did not open ({e})")
     })
 }
 
