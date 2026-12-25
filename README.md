@@ -34,6 +34,28 @@ Baixe sempre por esta página.
 - Só o que você escolhe é transmitido, e só enquanto a transmissão está no ar. O vídeo passa pela rede da Cloudflare até quem abriu o link.
 - O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
 - Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`.
+
+Com quem o programa fala pela internet:
+
+| Quando | Com quem | O que vai |
+|---|---|---|
+| Ao abrir e a cada 6 horas | GitHub | Uma consulta para saber se há versão nova. O download só começa se você clicar em atualizar |
+| Ao abrir | Cloudflare | O pedido de um endereço para o link e o teste para ver se ele responde |
+| Ao criar o link curto | Encurtador do BlayLive, hospedado na Cloudflare | O código e o endereço da transmissão |
+| Durante a transmissão | Quem abrir o link, pela rede da Cloudflare | A imagem e o som que você escolheu |
+
+Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP. Veja a política de privacidade do [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) e da [Cloudflare](https://www.cloudflare.com/privacypolicy/).
+
+## Code signing policy
+
+**Status:** o BlayLive ainda **não** é assinado digitalmente. Estamos preparando o pedido de assinatura gratuita para projetos de código aberto à [SignPath Foundation](https://signpath.org), que ainda não foi aprovado. Se for, o certificado será emitido em nome da SignPath Foundation.
+
+*BlayLive releases are not code-signed yet. We are preparing an application to the SignPath Foundation for free open source code signing; it has not been approved.*
+
+- **Committers, reviewers and approvers:** [Blaiddss](https://github.com/Blaiddss)
+- **Build:** cada versão é compilada pelo [GitHub Actions](.github/workflows/release.yml) a partir do código desta página.
+- **Privacy policy:** [Privacidade e remoção](#privacidade-e-remoção)
+
 ## O que ele faz
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
