@@ -375,10 +375,12 @@ $('mute').onclick=()=>sound(muted||!vol);$('unmute').onclick=()=>sound(true);
 $('vol').oninput=e=>volume(e.target.value/100);
 $('gear').onclick=()=>menu(!menuOn());
 $('statsbtn').onclick=()=>{$('statsv').textContent=$('stats').classList.toggle('on')?tr('Ligadas','On'):tr('Desligadas','Off')};
+let byTouch=false;stage.addEventListener('pointerdown',e=>byTouch=e.pointerType==='touch',true);
 for(const x of[v,cv]){
-  x.onclick=()=>{if(menuOn())return menu(false);if(matchMedia('(hover:none)').matches&&!stage.classList.contains('idle'))stage.classList.add('idle');else wake()};
+  x.onclick=()=>{if(menuOn())return menu(false);if(byTouch&&!stage.classList.contains('idle'))stage.classList.add('idle');else wake()};
   x.ondblclick=full}
-stage.onmousemove=wake;$('controls').ontouchstart=wake;
+// Depois de um toque o celular também simula o movimento do mouse; se ele mostrasse os controles, o clique os esconderia.
+stage.onpointermove=e=>{if(e.pointerType!=='touch')wake()};$('controls').ontouchstart=wake;
 document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const onRange=e.target.type==='range';
   const f={m:$('mute').onclick,f:full,i:mini,escape:()=>menu(false),arrowup:onRange?null:()=>volume(vol+.05),arrowdown:onRange?null:()=>volume(vol-.05)}[e.key.toLowerCase()];
   if(f){e.preventDefault();f();wake()}};

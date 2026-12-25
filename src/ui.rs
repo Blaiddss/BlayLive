@@ -1388,8 +1388,7 @@ impl App {
             }
         }
 
-        // Embaixo: título, qualidade e ação principal.
-        let ready = self.source.is_some() && self.device.is_some();
+        // Embaixo: título e qualidade, ou o link. O botão de transmitir e parar fica na barra lateral.
         let by = r.max.y - 60.0;
         let title = match &self.source {
             Some(s) => s.name().to_string(),
@@ -1401,12 +1400,6 @@ impl App {
 
         match &status {
             None => {
-                let b = Pill { text: tr("Transmitir", "Go live"), icon: Some(Icon::Play), on: true, h: 46.0, font: 15.5 };
-                let w = pill_width(&p, &b);
-                let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "transmitir", b, ready);
-                if resp.clicked() && ready {
-                    self.start();
-                }
                 // Só avisa sobre o som quando a transmissão ficaria muda.
                 let note = match &self.source {
                     Some(s) if crate::procs::is_discord(&s.detail) => tr("Sem som: o Discord nunca é gravado", "No sound: Discord is never recorded"),
@@ -1417,20 +1410,12 @@ impl App {
                 if !note.is_empty() {
                     x = tag(&p, pos2(x, by + 5.0), note, None, back).max.x + 8.0;
                 }
-                if x + 130.0 < r.max.x - pad - w {
+                if x + 130.0 < r.max.x - pad {
                     tag(&p, pos2(x, by + 5.0), &self.quality_name(), None, back);
                 }
             }
             Some((st, _)) => {
-                let stop = Pill { text: tr("Parar", "Stop"), icon: Some(Icon::Stop), on: false, h: 46.0, font: 15.0 };
-                let w = pill_width(&p, &stop);
-                back.paint(&p, Rect::from_min_size(pos2(r.max.x - pad - w, by - 2.0), vec2(w, stop.h)), 23.0);
-                let (resp, _) = pill(ui, &p, pos2(r.max.x - pad - w, by - 2.0), "parar", stop, true);
-                if resp.clicked() {
-                    self.stop();
-                    return;
-                }
-                self.link_box(ui, &p, Rect::from_min_max(pos2(r.min.x + pad, by - 2.0), pos2(r.max.x - pad - w - 10.0, by + 44.0)), st, back);
+                self.link_box(ui, &p, Rect::from_min_max(pos2(r.min.x + pad, by - 2.0), pos2(r.max.x - pad, by + 44.0)), st, back);
             }
         }
     }
