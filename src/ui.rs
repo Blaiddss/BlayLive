@@ -266,9 +266,8 @@ struct Glow {
 }
 
 impl Glow {
-    /// Entre dois quadros a cor muda só uns 3 ou 4 tons: mais quadros gastariam mais sem ficar
-    /// visivelmente mais suave.
-    const FRAME: Duration = Duration::from_millis(85);
+    /// 30 quadros por segundo.
+    const FRAME: Duration = Duration::from_millis(33);
     const SPEED: f32 = 7.0;
 
     /// Fundo inteiro, com os cantos da janela. Uma imagem minúscula que a placa de vídeo estica.

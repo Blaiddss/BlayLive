@@ -179,7 +179,7 @@ function draw(t){
 // O print tem tamanho fixo por dentro e encolhe para caber.
 const prog=document.getElementById('prog'),shot=prog.parentElement;new ResizeObserver(()=>prog.style.transform='scale('+shot.clientWidth/1475+')').observe(shot);
 speak(root.lang);draw(6);
-setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.3);draw(6+performance.now()/1000*3)},60);
+setInterval(()=>{if(document.hidden)return;tint=tint.map((v,i)=>v+(THEMES[theme][2][i]-v)*.18);draw(6+performance.now()/1000*3)},33);
 </script>
 </body>
 </html>
