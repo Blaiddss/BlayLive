@@ -327,7 +327,21 @@ function connect(){
 }
 function finish(){say(tr('A transmissão acabou','The stream has ended'),tr('Obrigado por assistir.','Thanks for watching.'));badge(tr('Encerrada','Ended'));$('people').hidden=true;$('unmute').classList.remove('on');v.pause();direct.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
 
+// Tela do celular acesa enquanto há transmissão e a página está à vista. O navegador solta o pedido
+// quando a página some, e pode recusar com a economia de bateria ligada: por isso tenta de novo.
+let awake=null,asking=false;
+const wanted=()=>!!cfg&&!ended&&!document.hidden;
+async function keepAwake(){
+  if(!navigator.wakeLock||asking)return;
+  if(!wanted()){awake?.release().catch(()=>{});awake=null;return}
+  if(awake)return;
+  asking=true;
+  try{const l=awake=await navigator.wakeLock.request('screen');l.addEventListener('release',()=>{if(awake===l)awake=null})}catch{}
+  asking=false;if(!wanted())keepAwake()}
+document.addEventListener('visibilitychange',keepAwake);
+
 setInterval(()=>{
+  keepAwake();
   const extra=engine.stats();
   if($('stats').classList.contains('on'))$('stats').textContent=
 `${tr('Imagem      ','Picture     ')}${cfg?.w??0}×${cfg?.h??0}
