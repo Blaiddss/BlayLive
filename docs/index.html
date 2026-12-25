@@ -81,6 +81,17 @@ footer{display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:clamp(64px,9vw,110px
 footer span:last-child{flex-basis:100%}
 @media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.btn{width:100%;justify-content:center}.shot{border-radius:12px}}
 
+/* Aparecer ao rolar: vem de baixo quando a página desce e de cima quando ela sobe. */
+.r{opacity:0;transform:translateY(38px);transition:opacity .35s,transform .45s}
+.r.up{transform:translateY(-38px)}
+.shot.r{transform:translateY(70px) scale(.93)}.shot.r.up{transform:translateY(-50px) scale(.95)}
+footer.r{transform:none}
+.r.in,.shot.r.in{opacity:1;transform:none;transition:opacity .6s,transform .8s cubic-bezier(.16,.8,.24,1);transition-delay:calc(var(--n,0)*80ms)}
+.word{display:inline-block;white-space:nowrap}
+.char{display:inline-block;opacity:0;transform:translateY(.6em) rotate(5deg);transition:opacity .25s,transform .3s}
+.up .char{transform:translateY(-.6em) rotate(-5deg)}
+.in .char{opacity:1;transform:none;transition:opacity .4s,transform .6s cubic-bezier(.16,.8,.24,1);transition-delay:calc(var(--k)*18ms)}
+@media print{.r,.char{opacity:1!important;transform:none!important}}
 </style>
 </head>
 <body>
@@ -157,7 +168,25 @@ footer span:last-child{flex-basis:100%}
 <script>
 const root=document.documentElement,keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
 const langs=[...document.querySelectorAll('[data-lang]')];
-function speak(l){root.lang=l;langs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===l));name()}
+
+// Títulos letra por letra; o leitor de tela recebe a frase inteira pelo aria-label.
+const titles=[...document.querySelectorAll('h1,h2')];
+for(const s of document.querySelectorAll('h1>span,h2>span')){
+  let k=0;const words=(s.dataset.text=s.textContent).split(' ');s.textContent='';
+  words.forEach((w,i)=>{if(i)s.append(' ');const box=document.createElement('span');box.className='word';
+    for(const x of w){const c=document.createElement('span');c.className='char';c.textContent=x;c.style.setProperty('--k',k++);box.append(c)}s.append(box)})}
+const shown=[...document.querySelectorAll('header,.hero>p,.hero>.go,.shot,.themes,ol li,.list>div,.note,footer')];
+for(const e of shown){e.classList.add('r');if(e.matches('ol li,.list>div'))e.style.setProperty('--n',[...e.parentElement.children].indexOf(e)%(e.matches('li')?3:2))}
+// A posição vem do offsetTop, que ignora a própria animação: assim nada pisca na beirada da tela.
+function reveal(){
+  const h=innerHeight,y=scrollY,end=Math.max(0,document.body.offsetHeight-y-h),top=y+Math.min(h*.05,y),low=y+h-Math.min(h*.1,end);
+  for(const e of[...titles,...shown]){
+    if(!e.offsetParent)continue;
+    let a=0;for(let o=e;o;o=o.offsetParent)a+=o.offsetTop;
+    const up=a+e.offsetHeight<=top;e.classList.toggle('up',up);e.classList.toggle('in',!up&&a<low)}}
+let wait=false;const soon=()=>{if(!wait){wait=true;requestAnimationFrame(()=>{wait=false;reveal()})}};
+addEventListener('scroll',soon,{passive:true});addEventListener('resize',soon);addEventListener('load',soon);document.fonts?.ready.then(soon);
+function speak(l){root.lang=l;langs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===l));name();titles.forEach(h=>h.setAttribute('aria-label',h.querySelector('[lang='+l+']').dataset.text));reveal()}
 langs.forEach(b=>b.onclick=()=>{keep('idioma',b.dataset.lang);speak(b.dataset.lang)});
 
 // A mesma luz de fundo do programa (src/ui.rs): uma imagem de 30×22 que o navegador estica.
