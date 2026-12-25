@@ -142,13 +142,14 @@ const direct={
     catch(e){this.fail(e)}
   },
   fail(e){console.warn(e);
+    if(borrowed)return;
     if(!this.soft){this.soft=true;this.open();send('k')}
     else if(MS){engine=buffered;cv.hidden=true;try{ws.close()}catch{}}
     else noVideo()},
   draw(f){
     const t=this.sentAt.get(f.timestamp);if(t){this.delay+=(performance.now()-t-this.delay)*.1;this.sentAt.delete(f.timestamp)}
     if(cv.width!==f.displayWidth||cv.height!==f.displayHeight){cv.width=f.displayWidth;cv.height=f.displayHeight}
-    (this.g??=cv.getContext('2d',{alpha:false})).drawImage(f,0,0);f.close();shown++;cv.hidden=false;onAir()},
+    (this.g??=cv.getContext('2d',{alpha:false})).drawImage(f,0,0);f.close();shown++;if(engine===this){cv.hidden=false;if(buffered.ms)buffered.close()}onAir()},
   video(b){
     const m=parse(b);ack(m.time);
     if(!this.dec||this.dec.state!=='configured')return;
@@ -170,7 +171,7 @@ const direct={
   async start(){
     if(this.ctx)return;
     const c=this.ctx=new AudioContext({latencyHint:'interactive',sampleRate:48000});
-    c.onstatechange=()=>$('unmute').classList.toggle('on',c.state!=='running'&&!muted);
+    c.onstatechange=()=>engine===this&&unmute.classList.toggle('on',c.state!=='running'&&!muted);
     this.gain=c.createGain();this.gain.connect(c.destination);this.apply();
     const url=URL.createObjectURL(new Blob(['('+worklet+')()'],{type:'text/javascript'}));
     await c.audioWorklet.addModule(url);URL.revokeObjectURL(url);
@@ -207,7 +208,8 @@ function worklet(){
 }
 
 // ---------- Reserva: navegadores sem WebCodecs usam o player comum, com a menor folga possível.
-const MS=window.MediaSource||window.ManagedMediaSource,GAP=.25;
+const MS=window.MediaSource||window.ManagedMediaSource;
+let GAP=.25;
 const buffered={
   ms:null,sb:{},q:{v:[],a:[]},url:null,next:null,first:null,started:false,
   init(b){
@@ -237,7 +239,7 @@ const buffered={
   begin(){
     const a=this.sb.v,b=this.sb.a;if(this.started||!a?.buffered.length||!b?.buffered.length)return;
     const s=Math.max(a.buffered.start(0),b.buffered.start(0));if(this.edge()<=s)return;
-    this.started=true;v.currentTime=Math.max(s,this.edge()-GAP);this.play();onAir()},
+    this.started=true;v.currentTime=Math.max(s,this.edge()-GAP);this.play();onAir();this.ready?.()},
   play(){v.play()?.catch(e=>{if(e.name!=='NotAllowedError')return;v.muted=true;$('unmute').classList.add('on');v.play().catch(()=>{})})},
   tick(){
     if(!this.started||ended)return;
@@ -246,11 +248,39 @@ const buffered={
     if(v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.1){v.currentTime=b.start(i)+.02;skipped++;break}
     if(lag>GAP+.7){v.currentTime=e-GAP;skipped++}
     v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(2)},
-  start(){},apply(){v.volume=vol;v.muted=muted;if(!muted)$('unmute').classList.remove('on')},
+  start(){},apply(){v.volume=vol*vol;v.muted=muted;if(!muted)$('unmute').classList.remove('on')},
   reset(){this.dead=true},
+  close(){this.ms=null;this.sb={};this.q={v:[],a:[]};this.started=false;v.pause();v.removeAttribute('src');v.load();if(this.url){URL.revokeObjectURL(this.url);this.url=null}},
   stats(){const y=v.getVideoPlaybackQuality?.();if(y){shown=y.totalVideoFrames-(this.n||0);this.n=y.totalVideoFrames}return`${tr('Atraso      ','Delay       ')}${((this.edge()-v.currentTime)*1000).toFixed(0)} ms ${tr('no player','in the player')}`}
 };
-setInterval(()=>{if(engine===buffered)buffered.tick()},100);
+const keepUp=()=>{if(engine===buffered)buffered.tick()};
+// Em segundo plano o relógio da página quase para; o do vídeo continua.
+setInterval(keepUp,100);v.addEventListener('timeupdate',()=>{if(document.hidden)keepUp()});
+
+// ---------- Telinha (miniplayer) e tela cheia do iPhone
+// Com outro aplicativo na frente, o celular põe a página para dormir: o som do modo direto para e o
+// desenho trava. Um <video> de verdade, com som e imagem juntos, continua. Por isso a reserva assume
+// enquanto a telinha está aberta, com um pouco mais de folga, e o direto volta ao fechar.
+let borrowed=false,twin=false;
+const last={v:null,a:null}; // só os cabeçalhos, para abrir o outro modo no meio da transmissão
+// O programa atende um pedido de quadro completo por segundo: se este cair no vazio, pede de novo.
+function askKey(){send('k');setTimeout(()=>{if(engine===direct?direct.wait:!buffered.started)send('k')},1100)}
+async function toVideo(){
+  if(engine!==direct)return;
+  if(!MS||!last.v||!last.a)return asVideo();
+  borrowed=twin=true;GAP=.5;engine=buffered; // até o vídeo abrir, os dois recebem: a imagem não some
+  const ready=new Promise((ok,no)=>{buffered.ready=ok;setTimeout(no,4500,new Error('telinha'))});
+  buffered.close();buffered.first=last.a;buffered.init(last.v);buffered.apply();
+  v.play()?.catch(()=>{});askKey();
+  try{await ready}catch(e){toDirect();throw e}
+  twin=false;cv.hidden=true;direct.reset();direct.ctx?.suspend().catch(()=>{});
+}
+function toDirect(){
+  if(!borrowed||ended)return;
+  borrowed=twin=false;GAP=.25;engine=direct;v.pause();
+  if(last.v&&cfg){direct.init(last.v);askKey()}
+  direct.start();direct.apply();direct.ctx?.resume().catch(()=>{});icons()
+}
 
 // ---------- Conexão
 const AAC={codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:2,description:new Uint8Array([0x11,0x90])};
@@ -281,8 +311,10 @@ function connect(){
       return}
     bytes+=e.data.byteLength;
     const d=new Uint8Array(e.data),b=d.subarray(1);
-    if(d[0]===1){engine.start();engine.init(b)}else if(d[0]===2)engine.audioInit?.(b);
-    else if(d[0]===3)engine.video(b);else engine.sound(b);
+    if(d[0]===1)last.v=b;else if(d[0]===2)last.a=b;
+    for(const x of twin?[engine,direct]:[engine]){
+      if(d[0]===1){x.start();x.init(b)}else if(d[0]===2)x.audioInit?.(b);
+      else if(d[0]===3)x.video(b);else x.sound(b)}
     tell();
   };
   ws.onclose=()=>{
@@ -314,19 +346,22 @@ function icons(){
 }
 function sound(on){muted=!on;if(on){$('unmute').classList.remove('on');if(!vol)vol=.5}engine.apply();icons()}
 function volume(x){vol=Math.max(0,Math.min(1,x));store.set('vol',vol);sound(vol>0)}
-// No modo direto a imagem é desenhada; o miniplayer e o iPhone precisam dela em um <video>.
+// Só para navegador sem MediaSource: a telinha mostra uma cópia do desenho.
 async function asVideo(){if(engine===direct&&!v.srcObject){v.muted=true;v.srcObject=cv.captureStream();await v.play()}}
 function full(){
   if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);
   else if(stage.requestFullscreen)stage.requestFullscreen().then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{});
   else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();
-  else asVideo().then(()=>v.webkitEnterFullscreen?.()).catch(()=>{});
+  else toVideo().then(()=>v.webkitEnterFullscreen()).catch(toDirect);
 }
 function mini(){
   if(document.pictureInPictureElement)return document.exitPictureInPicture();
-  asVideo().then(()=>v.requestPictureInPicture?v.requestPictureInPicture():v.webkitSetPresentationMode?.(v.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture')).catch(()=>{});
+  if(v.webkitPresentationMode==='picture-in-picture')return v.webkitSetPresentationMode('inline');
+  toVideo().then(()=>v.requestPictureInPicture?v.requestPictureInPicture():v.webkitSetPresentationMode('picture-in-picture')).catch(e=>{console.warn(e);toDirect()});
 }
-for(const ev of['leavepictureinpicture','webkitendfullscreen'])v.addEventListener(ev,()=>{if(v.srcObject){v.srcObject.getTracks().forEach(t=>t.stop());v.srcObject=null}});
+for(const ev of['leavepictureinpicture','webkitendfullscreen','webkitpresentationmodechanged'])v.addEventListener(ev,()=>{
+  if(document.pictureInPictureElement||v.webkitDisplayingFullscreen||(v.webkitPresentationMode??'inline')!=='inline')return;
+  toDirect();if(v.srcObject){v.srcObject.getTracks().forEach(t=>t.stop());v.srcObject=null}});
 if(!document.pictureInPictureEnabled&&!v.webkitSupportsPresentationMode?.('picture-in-picture'))$('pip').hidden=true;
 
 let hide;
