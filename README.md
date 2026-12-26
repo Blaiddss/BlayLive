@@ -85,7 +85,7 @@ O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) che
 
 | Parte | Arquivo | O que faz |
 |---|---|---|
-| Captura | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs` | Windows Graphics Capture; redimensiona e converte na GPU |
+| Captura | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; redimensiona e converte na GPU, inclusive telas em HDR |
 | Vídeo | `src/encoder.rs` | H.264 pelo chip da GPU ou pelo processador (Media Foundation) |
 | Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |

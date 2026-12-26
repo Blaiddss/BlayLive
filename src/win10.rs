@@ -5,8 +5,9 @@
 //!   tela (`Host`): a borda fica em volta do espelho, onde ninguém vê.
 //!
 //! Se uma delas não funcionar no PC, `Capturer` volta para o jeito comum, com a borda.
-use crate::capture::Frame;
+use crate::capture::{is_full, Frame};
 use crate::gfx::{Gpu, Mark};
+use crate::hdr::{Light, Toner, FULL};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, LazyLock};
 use std::time::{Duration, Instant};
@@ -20,6 +21,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::Vector2;
 
@@ -36,6 +38,15 @@ pub fn on() -> bool {
         asked("win10") || !ApiInformation::IsPropertyPresent(h!("Windows.Graphics.Capture.GraphicsCaptureSession"), h!("IsBorderRequired")).unwrap_or(false)
     });
     *ON
+}
+
+/// Nos testes, sem um monitor HDR: finge que há um (`hdr`), ou que ligam e desligam (`hdrvai`).
+pub fn hdr() -> Option<bool> {
+    static BEGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
+    if asked("hdrvai") {
+        return Some(BEGIN.elapsed().as_secs() / 4 % 2 == 1);
+    }
+    asked("hdr").then_some(true)
 }
 
 /// Nos testes, para comparar: a captura comum, com a borda que o Windows 10 desenha.
@@ -286,6 +297,7 @@ struct Bridge {
 pub struct Screen {
     gpu: Gpu,
     output: IDXGIOutput1,
+    monitor: isize,
     bridge: Option<Bridge>,
     dup: Option<IDXGIOutputDuplication>,
     area: RECT,
@@ -296,6 +308,10 @@ pub struct Screen {
     fresh: bool,
     retry: Instant,
     pointer: Pointer,
+    light: Light,
+    toner: Toner,
+    /// Cópia da imagem em HDR; `clean` é ela já convertida.
+    full: Option<ID3D11Texture2D>,
 }
 
 impl Screen {
@@ -327,6 +343,7 @@ impl Screen {
                 pointer: Pointer::new(gpu, cursor),
                 gpu: gpu.clone(),
                 output,
+                monitor: monitor.0 as isize,
                 bridge,
                 dup: None,
                 area,
@@ -335,6 +352,9 @@ impl Screen {
                 first: true,
                 fresh: false,
                 retry: Instant::now(),
+                light: Light::new(monitor),
+                toner: Toner::new(gpu),
+                full: None,
             };
             s.open()?;
             Ok(s)
@@ -343,7 +363,18 @@ impl Screen {
 
     fn open(&mut self) -> Result<()> {
         let device = &self.bridge.as_ref().map_or(&self.gpu, |b| &b.from).device;
-        self.dup = Some(unsafe { self.output.DuplicateOutput(device)? });
+        // Em HDR, pede a imagem inteira; a comum viria com os claros cortados.
+        let full = || unsafe {
+            let was = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let r = self.output.cast::<IDXGIOutput5>().and_then(|o| o.DuplicateOutput1(device, 0, &[FULL]));
+            SetThreadDpiAwarenessContext(was);
+            r.ok()
+        };
+        self.dup = Some(match self.light.white().and_then(|_| full()) {
+            Some(d) => d,
+            None => unsafe { self.output.DuplicateOutput(device)? },
+        });
+        self.full = None;
         self.first = true;
         Ok(())
     }
@@ -360,6 +391,8 @@ impl Screen {
                 self.retry = Instant::now();
                 if let Ok(d) = unsafe { self.output.GetDesc() } {
                     self.area = d.DesktopCoordinates;
+                    self.monitor = d.Monitor.0 as isize;
+                    self.light = Light::new(d.Monitor);
                 }
                 let _ = self.open();
             }
@@ -392,7 +425,7 @@ impl Screen {
 
     fn give_back(&mut self) {
         if std::mem::take(&mut self.held) {
-            if self.bridge.is_none() {
+            if self.bridge.is_none() && self.full.is_none() {
                 self.clean = None;
             }
             if let Some(d) = &self.dup {
@@ -405,30 +438,49 @@ impl Screen {
     fn keep(&mut self, t: ID3D11Texture2D) -> Result<()> {
         unsafe {
             let (w, h) = size_of(&t);
-            let Some(b) = &mut self.bridge else {
+            let hdr = is_full(&t);
+            if self.bridge.is_none() && !hdr {
                 self.clean = Some(t);
                 return Ok(());
-            };
-            if self.clean.as_ref().is_none_or(|c| size_of(c) != (w, h)) {
-                self.clean = Some(self.gpu.texture(w, h, BGRA, (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32, false)?);
             }
-            let clean = self.clean.as_ref().unwrap();
-            if b.staging.as_ref().is_none_or(|c| size_of(c) != (w, h)) {
-                b.staging = Some(b.from.texture(w, h, BGRA, 0, true)?);
+            let format = if hdr { FULL } else { BGRA };
+            let own = if hdr { &mut self.full } else { &mut self.clean };
+            if own.as_ref().is_none_or(|c| size_of(c) != (w, h)) {
+                *own = Some(self.gpu.texture(w, h, format, (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32, false)?);
+            }
+            let clean = own.clone().unwrap();
+            let Some(b) = &mut self.bridge else {
+                self.gpu.ctx.CopyResource(&clean, &t);
+                return self.tone(&clean);
+            };
+            if b.staging.as_ref().is_none_or(|c| size_of(c) != (w, h) || is_full(c) != hdr) {
+                b.staging = Some(b.from.texture(w, h, format, 0, true)?);
             }
             let staging = b.staging.as_ref().unwrap();
             b.from.ctx.CopyResource(staging, &t);
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             b.from.ctx.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
-            self.gpu.ctx.UpdateSubresource(clean, 0, None, map.pData, map.RowPitch, 0);
+            self.gpu.ctx.UpdateSubresource(&clean, 0, None, map.pData, map.RowPitch, 0);
             b.from.ctx.Unmap(staging, 0);
-            Ok(())
+            if hdr {
+                self.tone(&clean)
+            } else {
+                Ok(())
+            }
         }
     }
 
+    fn tone(&mut self, full: &ID3D11Texture2D) -> Result<()> {
+        self.clean = Some(self.toner.convert(full, size_of(full), self.light.white().unwrap_or(1.0))?);
+        Ok(())
+    }
+
     pub fn latest(&mut self) -> Option<Frame> {
+        let m = HMONITOR(self.monitor as _);
+        self.light.check(|| m);
         if !self.wait(Duration::ZERO) {
-            return None;
+            let full = self.full.clone()?;
+            self.clean = Some(self.toner.settle(&full, size_of(&full), self.light.white()?)?);
         }
         self.fresh = false;
         let clean = self.clean.clone()?;

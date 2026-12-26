@@ -1,6 +1,7 @@
 //! Lista de telas/janelas e captura pela Windows Graphics Capture (a mesma API do Discord/OBS).
 use crate::gfx::{Gpu, Mark, Scaler};
 use crate::lang::Msg;
+use crate::hdr::{Light, Toner};
 use crate::{msg, procs, win10};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -244,13 +245,18 @@ impl Drop for Signal {
     }
 }
 
+/// Monitor onde o alvo está.
+fn monitor(target: Target) -> HMONITOR {
+    match target {
+        Target::Screen(m) => HMONITOR(m as _),
+        Target::Window(h) => unsafe { MonitorFromWindow(HWND(h as _), MONITOR_DEFAULTTONEAREST) },
+    }
+}
+
 /// Atualizações por segundo do monitor onde o alvo está.
 fn refresh_rate(target: Target) -> u32 {
     unsafe {
-        let m = match target {
-            Target::Screen(m) => HMONITOR(m as _),
-            Target::Window(h) => MonitorFromWindow(HWND(h as _), MONITOR_DEFAULTTONEAREST),
-        };
+        let m = monitor(target);
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
         let mut mode = DEVMODEW {
@@ -292,7 +298,7 @@ impl Capturer {
                 Target::Screen(m) => Way::Screen(win10::Screen::new(gpu, HMONITOR(m as _), cursor)?),
                 Target::Window(h) => {
                     let m = win10::Mirror::new(gpu, HWND(h as _), cursor)?;
-                    let p = Plain::new(gpu, Target::Window(m.host.hwnd), false, fps)?;
+                    let p = Plain::new(gpu, Target::Window(m.host.hwnd), target, false, fps)?;
                     Way::Mirror(m, p)
                 }
             })
@@ -301,7 +307,7 @@ impl Capturer {
         let use_it = win10::on() && !win10::plain() && !(mirrored && win10::NO_MIRROR.load(std::sync::atomic::Ordering::Relaxed));
         let way = match use_it.then(special) {
             Some(Ok(w)) => w,
-            _ => Way::Plain(Plain::new(gpu, target, cursor, fps)?),
+            _ => Way::Plain(Plain::new(gpu, target, target, cursor, fps)?),
         };
         Ok(Self { way, again: (gpu.clone(), target, cursor, fps) })
     }
@@ -329,7 +335,7 @@ impl Capturer {
                 Err(_) => {
                     win10::give_up();
                     let (gpu, target, cursor, fps) = &self.again;
-                    if let Ok(p) = Plain::new(gpu, *target, *cursor, *fps) {
+                    if let Ok(p) = Plain::new(gpu, *target, *target, *cursor, *fps) {
                         self.way = Way::Plain(p);
                     }
                     None
@@ -349,6 +355,13 @@ struct Plain {
     size: SizeInt32,
     /// Mantém o quadro vivo enquanto a textura dele está em uso.
     held: Option<Direct3D11CaptureFrame>,
+    /// O que a pessoa escolheu: o monitor dele diz se a captura é em HDR.
+    seen: Target,
+    light: Light,
+    /// Branco comum do monitor, com a captura em HDR.
+    white: Option<f32>,
+    toner: Toner,
+    last: Option<(ID3D11Texture2D, (u32, u32))>,
 }
 
 pub struct Frame {
@@ -358,10 +371,19 @@ pub struct Frame {
     pub mark: Option<Mark>,
 }
 
-const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+/// Em um monitor HDR a captura comum corta os claros: lá ela vem inteira, e o `Toner` converte.
+fn format(hdr: bool) -> DirectXPixelFormat {
+    if hdr {
+        DirectXPixelFormat::R16G16B16A16Float
+    } else {
+        DirectXPixelFormat::B8G8R8A8UIntNormalized
+    }
+}
 
 impl Plain {
-    fn new(gpu: &Gpu, target: Target, cursor: bool, fps: u32) -> Result<Self> {
+    fn new(gpu: &Gpu, target: Target, seen: Target, cursor: bool, fps: u32) -> Result<Self> {
+        let light = Light::new(monitor(seen));
+        let white = light.white();
         unsafe {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
@@ -372,7 +394,7 @@ impl Plain {
             let mut size = item.Size()?;
             size.Width = size.Width.max(2);
             size.Height = size.Height.max(2);
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&gpu.winrt, FORMAT, 3, size)?;
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&gpu.winrt, format(white.is_some()), 3, size)?;
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(cursor);
             // Windows 11: sem a borda amarela e sem o limite padrão de 60 quadros.
@@ -397,6 +419,11 @@ impl Plain {
                 session,
                 size,
                 held: None,
+                seen,
+                light,
+                white,
+                toner: Toner::new(gpu),
+                last: None,
             })
         }
     }
@@ -406,11 +433,26 @@ impl Plain {
     }
 
     fn latest(&mut self) -> Option<Frame> {
+        let seen = self.seen;
+        self.light.check(|| monitor(seen));
+        let white = self.light.white();
+        if white.is_some() != self.white.is_some() {
+            // Ligaram ou desligaram o HDR, ou a janela foi para outro monitor.
+            self.last = None;
+            self.held = None;
+            self.toner = Toner::new(&self.gpu);
+            let _ = self.pool.Recreate(&self.gpu.winrt, format(white.is_some()), 3, self.size);
+        }
+        self.white = white;
         let mut newest = None;
         while let Ok(f) = self.pool.TryGetNextFrame() {
             newest = Some(f);
         }
-        let frame = newest?;
+        let Some(frame) = newest else {
+            let (src, content) = self.last.as_ref()?;
+            let texture = self.toner.settle(src, *content, white?)?;
+            return Some(Frame { texture, content: *content, mark: None });
+        };
         let content = frame.ContentSize().ok()?;
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface().ok()?.cast().ok()?;
         let texture: ID3D11Texture2D = unsafe { access.GetInterface().ok()? };
@@ -419,24 +461,38 @@ impl Plain {
             && (content.Width != self.size.Width || content.Height != self.size.Height)
         {
             self.size = content;
-            let _ = self.pool.Recreate(&self.gpu.winrt, FORMAT, 3, content);
+            let _ = self.pool.Recreate(&self.gpu.winrt, format(white.is_some()), 3, content);
         }
         self.held = Some(frame);
-        Some(Frame {
-            texture,
-            content: (content.Width.max(1) as u32, content.Height.max(1) as u32),
-            mark: None,
-        })
+        let content = (content.Width.max(1) as u32, content.Height.max(1) as u32);
+        // Pelo formato que chegou: logo depois de uma troca ainda pode vir um quadro do outro.
+        let texture = match white {
+            Some(white) if is_full(&texture) => {
+                self.last = Some((texture.clone(), content));
+                self.toner.convert(&texture, content, white).ok()?
+            }
+            None if is_full(&texture) => return None,
+            _ => texture,
+        };
+        Some(Frame { texture, content, mark: None })
     }
 }
 
 impl Drop for Plain {
     fn drop(&mut self) {
+        self.last = None;
         self.held = None;
         let _ = self.pool.RemoveFrameArrived(self.token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
+}
+
+/// A imagem veio inteira, em HDR?
+pub fn is_full(t: &ID3D11Texture2D) -> bool {
+    let mut d = D3D11_TEXTURE2D_DESC::default();
+    unsafe { t.GetDesc(&mut d) };
+    d.Format == crate::hdr::FULL
 }
 
 pub const THUMB: (u32, u32) = (800, 450);

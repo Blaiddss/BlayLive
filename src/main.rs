@@ -15,6 +15,7 @@ mod server;
 mod tunnel;
 mod ui;
 mod update;
+mod hdr;
 mod win10;
 
 use engine::{Device, Quality, Wanted};

@@ -83,7 +83,7 @@ As with any internet access, these services receive your IP address. See the pri
 
 | Part | File | What it does |
 |---|---|---|
-| Capture | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs` | Windows Graphics Capture; scales and converts on the GPU |
+| Capture | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; scales and converts on the GPU, HDR screens included |
 | Video | `src/encoder.rs` | H.264 on the GPU's video chip or on the CPU (Media Foundation) |
 | Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |

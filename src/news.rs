@@ -15,6 +15,13 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 6, 1],
+        news: &[(
+            "Transmitir de uma tela com HDR não deixa mais a imagem estourada: as cores são convertidas para o normal.",
+            "Streaming from an HDR screen no longer blows out the picture: colors are converted to the normal range.",
+        )],
+    },
+    Release {
         version: [1, 6, 0],
         news: &[
             (
