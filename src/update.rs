@@ -37,7 +37,7 @@ fn set(s: State) {
     *STATE.hold() = s;
 }
 
-fn parse(v: &str) -> Option<[u32; 3]> {
+pub fn parse(v: &str) -> Option<[u32; 3]> {
     let mut n = v.trim().trim_start_matches('v').split('.').map(|x| x.parse().ok());
     let r = [n.next()??, n.next()??, n.next()??];
     n.next().is_none().then_some(r)
@@ -73,6 +73,33 @@ fn beside(exe: &Path, end: &str) -> PathBuf {
     let mut s = exe.as_os_str().to_owned();
     s.push(end);
     s.into()
+}
+
+/// De qual versão a pessoa veio: lê o programa antigo, que fica ao lado até ser apagado.
+/// Precisa ser chamado antes de `watch`.
+pub fn previous() -> Option<[u32; 3]> {
+    file_version(&beside(&std::env::current_exe().ok()?, ".antigo"))
+}
+
+/// Versão gravada em um .exe do Windows.
+fn file_version(exe: &Path) -> Option<[u32; 3]> {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::Storage::FileSystem::*;
+    unsafe {
+        let name = HSTRING::from(exe.as_os_str());
+        let mut data = vec![0u8; GetFileVersionInfoSizeW(&name, None) as usize];
+        if data.is_empty() {
+            return None;
+        }
+        GetFileVersionInfoW(&name, None, data.len() as u32, data.as_mut_ptr() as _).ok()?;
+        let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+        let ok = VerQueryValueW(data.as_ptr() as _, w!("\\"), &mut p, &mut n).as_bool();
+        if !ok || p.is_null() || (n as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        let i = (p as *const VS_FIXEDFILEINFO).read_unaligned();
+        Some([i.dwFileVersionMS >> 16, i.dwFileVersionMS & 0xffff, i.dwFileVersionLS >> 16])
+    }
 }
 
 /// Apaga o programa antigo, que só libera o arquivo depois de fechar.
@@ -175,6 +202,16 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
+
+    #[test]
+    fn le_a_versao_de_um_programa() {
+        let win = std::env::var("SystemRoot").unwrap();
+        // Nos arquivos do Windows, ele troca o começo (10.0) por 6.2, por compatibilidade: vale o resto.
+        let v = file_version(&Path::new(&win).join("System32/notepad.exe"));
+        assert!(v.is_some_and(|v| v[2] >= 22000), "{v:?}");
+        assert_eq!(file_version(Path::new("nao-existe.exe")), None);
+        assert_eq!(file_version(Path::new("Cargo.toml")), None);
+    }
 
     #[test]
     fn compara_versoes() {

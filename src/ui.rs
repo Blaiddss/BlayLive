@@ -172,6 +172,8 @@ pub struct App {
     toast: Option<(Instant, Msg)>,
     /// Mostrando o que mudou nesta versão.
     news: bool,
+    /// Versão que a pessoa tinha antes.
+    news_from: Option<news::Version>,
     /// Última versão cujas novidades já foram vistas.
     news_seen: String,
     copied: Option<Instant>,
@@ -402,6 +404,8 @@ impl App {
         });
         dark_title_bar(cc);
         engine::prepare();
+        let updated = OPENED.load(Relaxed) == 0 && std::env::args().any(|a| a == update::UPDATED);
+        let came_from = if updated { update::previous() } else { None };
         let c = cc.egui_ctx.clone();
         update::watch(move || c.request_repaint());
 
@@ -446,18 +450,27 @@ impl App {
             update_error: Default::default(),
             toast: None,
             news: false,
+            news_from: None,
             news_seen: String::new(),
             copied: None,
             link_since: None,
         };
+        // Nada salvo neste PC: é a primeira vez que a pessoa usa o programa.
+        let newcomer = config_path().is_some_and(|p| !p.exists());
         app.load();
         LOOK.set(look(app.theme));
         if OPENED.fetch_add(1, Relaxed) > 0 {
             app.born = Instant::now() - Duration::from_secs(2); // sem a abertura
             app.resume();
         } else {
-            // Só na abertura que vem do botão de atualizar, e uma vez por versão.
-            app.news = std::env::args().any(|a| a == update::UPDATED) && app.news_seen != update::VERSION;
+            // Só na abertura que vem do botão de atualizar (uma vez por versão) e na primeira de todas.
+            app.news = updated && app.news_seen != update::VERSION;
+            // Se a pessoa fechou sem ler as da outra vez, elas entram de novo.
+            app.news_from = [came_from, update::parse(&app.news_seen)].into_iter().flatten().min();
+            if newcomer && !updated {
+                app.news = true;
+                app.news_from = Some(news::START);
+            }
         }
         app
     }
@@ -1398,6 +1411,8 @@ impl App {
         ScrollArea::vertical()
             .id_salt(self.page as u8)
             .auto_shrink(false)
+            // Com as novidades na frente, a roda do mouse é só delas.
+            .scroll_source(if self.news { scroll_area::ScrollSource::NONE } else { Default::default() })
             .show(&mut child, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(SIDE, 0)).show(ui, |ui| match self.page {
                     Page::Source => self.sources(ui),
@@ -1786,8 +1801,8 @@ impl App {
     }
 
     /// Janela de vidro com o que mudou, uma vez depois de cada atualização.
-    fn news_box(&mut self, ui: &Ui, full: Rect, radius: u8, ready: bool) {
-        let ctx = ui.ctx();
+    fn news_box(&mut self, ui: &mut Ui, full: Rect, radius: u8, ready: bool) {
+        let ctx = ui.ctx().clone();
         let k = ease(ctx.animate_bool_with_time(Id::unique("novidades"), self.news && ready, 0.28));
         if k <= 0.0 {
             return;
@@ -1799,28 +1814,74 @@ impl App {
         ui.interact(Rect::from_min_max(full.min + vec2(0.0, 50.0), full.max), Id::unique("novidades-fundo"), Sense::click_and_drag());
 
         const PAD: f32 = 34.0;
-        let width = (full.width() - 80.0).min(560.0);
-        let lines: Vec<_> = news::NEWS.iter().map(|(pt, en)| fit(&p, tr(pt, en), body(15.5), INK, width - PAD * 2.0 - 40.0, 6)).collect();
-        let height = PAD + 66.0 + lines.iter().map(|g| g.size().y.max(24.0) + 18.0).sum::<f32>() + 12.0 + 46.0 + PAD - 6.0;
+        const TOP: f32 = PAD + 62.0;
+        const END: f32 = 12.0 + 46.0 + PAD - 6.0;
+        let width = (full.width() - 80.0).min(580.0);
+        let list = news::since(self.news_from);
+        let many = list.len() > 1;
+        // Cada linha: o nome da versão (só quando há mais de uma) ou uma novidade dela.
+        let mut rows = Vec::new();
+        for r in list {
+            let [a, b, c] = r.version;
+            if many {
+                rows.push((true, p.layout_no_wrap(format!("{a}.{b}.{c}"), head(15.0), INK), 34.0));
+            }
+            for (pt, en) in r.news {
+                let g = fit(&p, tr(pt, en), body(15.5), INK, width - PAD * 2.0 - 40.0, 6);
+                let h = g.size().y.max(24.0) + 18.0;
+                rows.push((false, g, h));
+            }
+        }
+        let total: f32 = rows.iter().map(|r| r.2).sum::<f32>() + 8.0;
+        let height = (TOP + total + END).min(full.height() - 120.0);
         let r = Rect::from_center_size(full.center() + vec2(0.0, (1.0 - k) * 18.0), vec2(width, height));
         p.rect_filled(r, 28.0, shade(20, 22).gamma_multiply(0.82));
         glass(&p, r, 28.0, 0.0, 0.0);
 
         let v = update::VERSION;
         let x = r.min.x + PAD;
+        let what = match (many, self.news_from) {
+            (_, Some(news::START)) => msg!("Tudo o que já chegou ao BlayLive até a versão {v}", "Everything added to BlayLive up to version {v}"),
+            (true, Some([a, b, c])) => msg!("Tudo o que mudou da {a}.{b}.{c} até a {v}", "Everything that changed from {a}.{b}.{c} to {v}"),
+            _ => msg!("Você está na versão {v}", "You are on version {v}"),
+        };
         p.text(pos2(x, r.min.y + PAD + 8.0), Align2::LEFT_CENTER, tr("Novidades", "What's new"), head(24.0), INK);
-        p.text(pos2(x, r.min.y + PAD + 38.0), Align2::LEFT_CENTER, msg!("Você está na versão {v}", "You are on version {v}").text(), body(14.0), SOFT);
-        let mut y = r.min.y + PAD + 66.0;
-        for g in lines {
-            let h = g.size().y.max(24.0);
-            let ball = Rect::from_center_size(pos2(x + 13.0, y + 12.0), Vec2::splat(26.0));
-            glass(&p, ball, 13.0, 0.0, 1.0);
-            paint_icon(&p, ball.center(), Icon::Check, 12.0, Color32::WHITE);
-            p.galley(pos2(x + 40.0, y + (h - g.size().y) / 2.0), g, INK);
-            y += h + 18.0;
-        }
+        p.text(pos2(x, r.min.y + PAD + 38.0), Align2::LEFT_CENTER, what.text(), body(14.0), SOFT);
+
+        // Folga à esquerda para a luz em volta das bolinhas não ser cortada.
+        let view = Rect::from_min_max(pos2(x - 16.0, r.min.y + TOP), pos2(r.max.x - 12.0, r.max.y - END));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(view).id_salt("novidades-lista"));
+        child.set_opacity(k);
+        ScrollArea::vertical().id_salt("novidades-rolagem").auto_shrink(false).show(&mut child, |ui| {
+            let (area, _) = ui.allocate_exact_size(vec2(view.width(), total), Sense::hover());
+            let mut y = area.min.y + 4.0;
+            for (title, g, h) in rows {
+                let line = y;
+                y += h;
+                if y < view.min.y || line > view.max.y {
+                    continue;
+                }
+                // Some aos poucos ao chegar nas pontas da lista.
+                let tall = h - if title { 8.0 } else { 18.0 };
+                let shown = (line + tall).min(view.max.y) - line.max(view.min.y);
+                let near = (shown / tall).clamp(0.0, 1.0).powi(3);
+                let mut p = ui.painter().clone();
+                p.multiply_opacity(near);
+                if title {
+                    let end = x + g.size().x + 14.0;
+                    p.hline(end..=r.max.x - PAD, line + 13.0, Stroke::new(1.0, white(0.12)));
+                    p.galley(pos2(x, line + 13.0 - g.size().y / 2.0), g, INK);
+                    continue;
+                }
+                let ball = Rect::from_center_size(pos2(x + 13.0, line + 12.0), Vec2::splat(26.0));
+                glass(&p, ball, 13.0, 0.0, 1.0);
+                paint_icon(&p, ball.center(), Icon::Check, 12.0, Color32::WHITE);
+                p.galley(pos2(x + 40.0, line + (h - 18.0 - g.size().y) / 2.0), g, INK);
+            }
+        });
+
         let b = Pill { text: tr("Entendi", "Got it"), icon: None, on: true, h: 46.0, font: 15.5 };
-        let at = pos2(r.max.x - PAD - pill_width(&p, &b), y + 12.0);
+        let at = pos2(r.max.x - PAD - pill_width(&p, &b), r.max.y - END + 12.0);
         let (ok, _) = pill(ui, &p, at, "novidades-ok", b, true);
         if self.news && (ok.clicked() || ctx.input(|i| i.key_pressed(Key::Escape))) {
             self.news = false;

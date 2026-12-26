@@ -1,30 +1,198 @@
-//! O que mudou nesta versão em relação à anterior, mostrado uma vez logo depois de atualizar.
-//! Trocar a cada versão: o teste abaixo não deixa publicar com o texto da versão passada.
+//! O que mudou em cada versão, mostrado uma vez logo depois de atualizar: quem pulou várias vê
+//! tudo o que perdeu. A cada versão nova, acrescentar no começo (o teste abaixo cobra).
 
-#[cfg(test)]
-const FOR: &str = "1.4.6";
+pub type Version = [u32; 3];
 
-/// Cada novidade em português e em inglês.
-pub const NEWS: &[(&str, &str)] = &[
-    (
-        "Corrigido: a memória da placa de vídeo enchia aos poucos e podia fechar o programa no meio da transmissão.",
-        "Fixed: the graphics card memory slowly filled up and could close the app in the middle of a stream.",
-    ),
-    (
-        "Se a captura, o som ou a janela falhar, o BlayLive recomeça essa parte sozinho e o link continua o mesmo.",
-        "If the capture, the sound or the window fails, BlayLive restarts that part by itself and the link stays the same.",
-    ),
-    (
-        "Novo: ao atualizar, esta janela conta o que mudou.",
-        "New: after an update, this window tells you what changed.",
-    ),
+/// Ponto de partida de quem usa o programa pela primeira vez: vê a lista inteira.
+pub const START: Version = [0, 0, 0];
+
+/// Uma versão e as novidades dela, em português e em inglês.
+pub struct Release {
+    pub version: Version,
+    pub news: &'static [(&'static str, &'static str)],
+}
+
+/// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
+const ALL: &[Release] = &[
+    Release {
+        version: [1, 4, 7],
+        news: &[(
+            "Quem pula várias versões agora vê aqui tudo o que mudou desde a que tinha.",
+            "If you skip several versions, you now see here everything that changed since the one you had.",
+        )],
+    },
+    Release {
+        version: [1, 4, 6],
+        news: &[
+            (
+                "Corrigido: a memória da placa de vídeo enchia aos poucos e podia fechar o programa no meio da transmissão.",
+                "Fixed: the graphics card memory slowly filled up and could close the app in the middle of a stream.",
+            ),
+            (
+                "Se a captura, o som ou a janela falhar, o BlayLive recomeça essa parte sozinho e o link continua o mesmo.",
+                "If the capture, the sound or the window fails, BlayLive restarts that part by itself and the link stays the same.",
+            ),
+            ("Depois de atualizar, esta janela conta o que mudou.", "After an update, this window tells you what changed."),
+        ],
+    },
+    Release {
+        version: [1, 4, 5],
+        news: &[(
+            "A tela do celular de quem assiste fica acesa durante a transmissão.",
+            "The viewer's phone screen stays on during the stream.",
+        )],
+    },
+    Release {
+        version: [1, 4, 4],
+        news: &[
+            (
+                "No celular, os controles do player aparecem com um toque na tela e somem com outro.",
+                "On phones, the player controls show up with a single tap and hide with another.",
+            ),
+            (
+                "Um botão só para transmitir e parar, embaixo no canto esquerdo.",
+                "One button to go live and stop, in the bottom left corner.",
+            ),
+        ],
+    },
+    Release {
+        version: [1, 4, 3],
+        news: &[(
+            "Luz do fundo mais fluida: 30 quadros por segundo (antes eram 12).",
+            "Smoother background light: 30 frames per second (it was 12).",
+        )],
+    },
+    Release {
+        version: [1, 4, 2],
+        news: &[(
+            "A luz do fundo se move em todos os computadores, mesmo com os efeitos de animação do Windows desligados.",
+            "The background light moves on every computer, even with Windows animation effects turned off.",
+        )],
+    },
+    Release {
+        version: [1, 4, 1],
+        news: &[(
+            "Corrigido o miniplayer (a telinha): o som sumia e a imagem travava no celular com outro aplicativo aberto.",
+            "Fixed the mini player: sound went missing and the picture froze on phones while another app was open.",
+        )],
+    },
+    Release {
+        version: [1, 4, 0],
+        news: &[
+            (
+                "Botões de vidro, com um brilho suave e na cor do tema que você escolher.",
+                "Glass buttons, with a soft glow, in the color of the theme you pick.",
+            ),
+            (
+                "Sobre a imagem da transmissão, os botões têm o fundo embaçado, para o texto ficar fácil de ler.",
+                "Over the stream picture, buttons have a blurred background, so the text is easy to read.",
+            ),
+            ("O site acompanha o novo visual.", "The website follows the new look."),
+        ],
+    },
+    Release {
+        version: [1, 3, 0],
+        news: &[
+            (
+                "Português e inglês: escolha na caixinha do canto inferior direito, e a troca é na hora.",
+                "Portuguese and English: choose in the bottom right corner, and it switches on the spot.",
+            ),
+            (
+                "A página de quem assiste aparece no idioma do navegador de cada pessoa.",
+                "The viewer page follows each person's browser language.",
+            ),
+            ("Site novo: blaiddss.github.io/BlayLive", "New website: blaiddss.github.io/BlayLive"),
+        ],
+    },
+    Release {
+        version: [1, 2, 0],
+        news: &[
+            (
+                "Janela nova, com cantos arredondados e sem a barra preta em cima.",
+                "New window, with rounded corners and no black bar at the top.",
+            ),
+            (
+                "Cinco temas: Preto, Vermelho, Azul escuro, Roxo e Verde Floresta. Troque na lateral.",
+                "Five themes: Black, Red, Dark blue, Purple and Forest green. Switch on the side.",
+            ),
+            ("Fundo mais vivo: a luz se move 5 vezes mais rápido.", "Livelier background: the light moves 5 times faster."),
+            (
+                "Aviso mais claro quando o serviço de link está com limite de uso.",
+                "Clearer message when the link service is over its usage limit.",
+            ),
+        ],
+    },
+    // Daqui para baixo, só quem usa o programa pela primeira vez vê.
+    Release {
+        version: [1, 1, 0],
+        news: &[
+            (
+                "Tempo real: cada quadro aparece assim que chega, sem gravar nada e sem voltar no tempo.",
+                "Real time: each frame shows up as soon as it arrives, with no recording and no rewinding.",
+            ),
+            (
+                "Na tela inteira, só o programa do Discord fica mudo. Navegadores, jogos e músicas saem normalmente.",
+                "On the entire screen, only the Discord app is muted. Browsers, games and music are heard as usual.",
+            ),
+            (
+                "Botão de atualizar: o próprio programa avisa, baixa e troca sozinho.",
+                "Update button: the app itself tells you, downloads and swaps to the new version.",
+            ),
+            ("Som sem engasgos a cada segundo.", "Sound no longer stutters every second."),
+        ],
+    },
+    Release {
+        version: [1, 0, 1],
+        news: &[(
+            "O programa se identifica com nome, versão e autor, e é compilado pelo próprio GitHub.",
+            "The app identifies itself with name, version and author, and is built by GitHub itself.",
+        )],
+    },
+    Release {
+        version: [1, 0, 0],
+        news: &[
+            (
+                "Transmite a tela inteira ou só um aplicativo ou jogo, por um link curto.",
+                "Streams the entire screen or just one app or game, through a short link.",
+            ),
+            (
+                "Qualidade em 720p, 1080p, 1440p ou personalizada, até 4K e 120 fps.",
+                "Quality in 720p, 1080p, 1440p or custom, up to 4K and 120 fps.",
+            ),
+            (
+                "Troca de tela, de qualidade e de processamento durante a transmissão, com o mesmo link.",
+                "Switch the screen, the quality and the processing during the stream, with the same link.",
+            ),
+        ],
+    },
 ];
+
+/// Tudo o que mudou depois de `from`. Sem saber de onde a pessoa veio, só a versão atual.
+pub fn since(from: Option<Version>) -> &'static [Release] {
+    let n = from.map_or(1, |f| ALL.iter().take_while(|r| r.version > f).count());
+    &ALL[..n.max(1)]
+}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn novidades_sao_desta_versao() {
-        assert_eq!(super::FOR, crate::update::VERSION, "atualize src/news.rs");
-        assert!(super::NEWS.iter().all(|(pt, en)| !pt.is_empty() && !en.is_empty()));
+    fn novidades_estao_em_dia_e_em_ordem() {
+        assert_eq!(Some(ALL[0].version), crate::update::parse(crate::update::VERSION), "atualize src/news.rs");
+        assert!(ALL.windows(2).all(|w| w[0].version > w[1].version));
+        assert!(ALL.iter().all(|r| !r.news.is_empty() && r.news.iter().all(|(pt, en)| !pt.is_empty() && !en.is_empty())));
+    }
+
+    #[test]
+    fn mostra_so_o_que_a_pessoa_perdeu() {
+        let seen = |v| since(v).iter().map(|r| r.version).collect::<Vec<_>>();
+        assert_eq!(seen(Some([1, 1, 0])).len(), ALL.len() - 3);
+        assert_eq!(seen(Some([1, 1, 0])).last(), Some(&[1, 2, 0]));
+        assert_eq!(seen(Some(START)).len(), ALL.len());
+        assert_eq!(seen(Some([1, 3, 0])).last(), Some(&[1, 4, 0]));
+        assert_eq!(seen(Some(ALL[1].version)), [ALL[0].version]);
+        assert_eq!(seen(None), [ALL[0].version]);
+        assert_eq!(seen(Some([9, 0, 0])), [ALL[0].version]);
     }
 }
