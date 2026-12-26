@@ -61,6 +61,8 @@ pub struct Status {
     pub error: Option<Msg>,
     pub notice: Option<(Instant, Msg)>,
     pub fps: f32,
+    /// Quadros codificados de verdade (os repetidos não são).
+    pub encoded: f32,
     pub mbps: f32,
     pub encoder: String,
 }
@@ -312,6 +314,67 @@ struct Pipeline {
 }
 
 const RING: usize = 8;
+/// Com a imagem parada, repete o último quadro só de vez em quando: mantém o vídeo vivo no player
+/// e deixa a imagem mais nítida.
+const KEEP: Duration = Duration::from_millis(100);
+/// Duração anotada em cada quadro (1/90000 s): cobre a espera pelo próximo, que corta o que sobrar.
+const STILL: u32 = 90_000 * 16 / 100;
+/// De quanto em quanto tempo sai um quadro completo. O codificador conta em quadros, e sem os
+/// repetidos a conta dele esticaria; o player reserva joga fora o que veio antes do último.
+const WHOLE: Duration = Duration::from_millis(1950);
+/// Tempo sem ninguém assistindo até soltar a captura da tela.
+const ALONE: Duration = Duration::from_secs(3);
+
+/// O codificador divide a internet como se todo segundo tivesse a quantidade combinada de quadros.
+/// Como os repetidos não são mais codificados (um vídeo de 30 em uma transmissão de 60 usa só
+/// metade), a parte deles vai para os quadros de verdade, que ficam mais nítidos.
+struct Share {
+    gaps: [f32; 8],
+    n: usize,
+    /// Multiplicador em uso.
+    now: f32,
+    /// Teto: baixa se o codificador passar do combinado.
+    top: f32,
+    since: Instant,
+}
+
+impl Share {
+    const MAX: f32 = 3.0;
+
+    fn new() -> Self {
+        Self { gaps: [1.0; 8], n: 0, now: 1.0, top: Self::MAX, since: Instant::now() }
+    }
+
+    /// Mais um quadro, `gap` períodos depois do anterior. Devolve se o multiplicador mudou.
+    fn frame(&mut self, gap: f32) -> bool {
+        self.gaps[self.n % 8] = gap.clamp(1.0, Self::MAX);
+        self.n += 1;
+        let last = self.gaps[self.n % 8..].iter().chain(&self.gaps[..self.n % 8]);
+        let mean = |it: &mut dyn Iterator<Item = &f32>, n: f32| it.sum::<f32>() / n;
+        let (all, new) = (mean(&mut last.clone(), 8.0), mean(&mut last.skip(5), 3.0));
+        // Ritmo irregular conta pela média; se acelerou de verdade, valem só os últimos.
+        let want = if new < all * 0.7 { new } else { all }.min(self.top).max(1.0);
+        // Desce na hora (o movimento voltou e a internet não pode estourar) e sobe com calma.
+        if want < self.now * 0.88 {
+            self.now = want;
+        } else if want > self.now * 1.15 {
+            if self.since.elapsed() < Duration::from_millis(400) {
+                return false;
+            }
+            self.now = want;
+        } else {
+            self.since = Instant::now();
+            return false;
+        }
+        self.since = Instant::now();
+        true
+    }
+
+    /// Uma vez por segundo: quanto saiu, comparado ao combinado.
+    fn check(&mut self, produced: f32) {
+        self.top = if self.now > 1.0 && produced > 1.15 { (self.now / produced).max(1.0) } else { (self.top * 1.05).min(Self::MAX) };
+    }
+}
 
 impl Pipeline {
     fn build(gpu: Option<Gpu>, w: &Wanted, sh: &Shared) -> Result<Self, String> {
@@ -428,15 +491,22 @@ fn video(sh: &Shared) -> Result<(), String> {
     let mut last_frame = Instant::now();
     let mut warned_gone = false;
     let (mut slot, mut has_image) = (0usize, false);
+    let mut fresh = false; // há imagem nova ainda não codificada
+    let mut watched = Instant::now(); // última vez que havia alguém assistindo
+    let mut back = Instant::now(); // quando alguém voltou a assistir
 
     let mut packets: Vec<Packet> = Vec::new();
     let mut sent_header: (Vec<u8>, Vec<u8>) = Default::default();
     let mut seq = 0u32;
     let mut next = sh.clock.elapsed();
     let mut last_pts = 0u64;
+    let mut pushed = sh.clock.elapsed(); // último quadro mandado ao codificador
+    let mut whole = Duration::ZERO; // último quadro completo pedido
+    let mut share = Share::new();
     let mut failures = 0u32;
 
     let (mut stat_t, mut stat_n) = (Instant::now(), 0u32);
+    let (mut stat_bytes, mut stat_still) = (0usize, Duration::ZERO);
     let mut bitrate = pipe.target_bitrate;
     let mut calm = 0u32;
     let mut checked = Instant::now();
@@ -465,7 +535,9 @@ fn video(sh: &Shared) -> Result<(), String> {
                         cap = None;
                         full = None;
                         has_image = false;
+                        fresh = false;
                         sent_header = Default::default();
+                        share = Share::new();
                     }
                     Err(e) => sh.notice(msg!("Não deu para trocar a qualidade: {e}", "Could not change the quality: {e}")),
                 }
@@ -478,9 +550,23 @@ fn video(sh: &Shared) -> Result<(), String> {
             wanted = new;
         }
 
+        // Sem ninguém assistindo, solta a captura: o Windows para de copiar a tela.
+        let alone = sh.hub.viewers() == 0;
+        if !alone {
+            if watched.elapsed() > ALONE {
+                back = Instant::now();
+            }
+            watched = Instant::now();
+        }
+        let resting = alone && watched.elapsed() > ALONE;
+        if resting {
+            cap = None;
+            full = None;
+        }
+
         // 2. Captura. Enquanto a janela nova não aparece, o último quadro continua no ar.
         let target = wanted.source.target;
-        if cap.is_none() {
+        if cap.is_none() && !resting {
             if capture::alive(target) {
                 match Capturer::new(&pipe.gpu, target, wanted.cursor, pipe.fps) {
                     Ok(c) => cap = Some(c),
@@ -497,11 +583,12 @@ fn video(sh: &Shared) -> Result<(), String> {
             warned_gone = true;
             sh.notice(msg!("A janela foi fechada. Escolha outra: o link continua o mesmo.", "The window was closed. Pick another one: the link stays the same."));
         }
-        let mut frame = cap.as_mut().and_then(|c| c.latest());
+        // Sem ninguém assistindo não há o que converter; quem chega recebe a imagem do momento.
+        let mut frame = if alone { None } else { cap.as_mut().and_then(|c| c.latest()) };
         if frame.is_some() {
             last_frame = Instant::now();
             full = None;
-        } else if full.is_some() || last_frame.elapsed() > Duration::from_secs(1) {
+        } else if !alone && full.is_some() || !alone && last_frame.elapsed() > Duration::from_secs(1) {
             // Jogo em tela cheia exclusiva não entrega quadros pela janela: pega do monitor
             // dele, e só enquanto ele estiver na frente.
             match capture::exclusive_fullscreen_monitor(target) {
@@ -522,31 +609,49 @@ fn video(sh: &Shared) -> Result<(), String> {
             if pipe.scaler.convert(&f.texture, f.content, &pipe.ring[s]).is_ok() {
                 slot = s;
                 has_image = true;
+                fresh = true;
             }
         }
 
         // 3. Sem ninguém assistindo, não gasta nada codificando.
-        if sh.hub.viewers() == 0 {
+        if alone {
             pacer.sleep(Duration::from_millis(40));
             next = sh.clock.elapsed();
             if stat_t.elapsed() > Duration::from_secs(1) {
                 stat_t = Instant::now();
                 stat_n = 0;
                 sh.hub.bytes.store(0, Relaxed);
+                (stat_bytes, stat_still) = (0, Duration::ZERO);
                 let mut st = sh.status.hold();
                 st.fps = 0.0;
+                st.encoded = 0.0;
                 st.mbps = 0.0;
             }
             continue;
         }
 
-        // 4. Codifica.
+        // 4. Codifica só imagem nova. A repetida entra quando alguém pede um quadro completo, para
+        // manter o vídeo vivo ou para empurrar um quadro que ficou preso no codificador.
+        let period = Duration::from_nanos(1_000_000_000 / pipe.fps as u64);
+        let mut sent = false;
         let mut result = pipe.enc.drain(&mut packets);
-        if result.is_ok() && has_image && pipe.enc.ready() && pipe.enc.in_flight < 5 {
-            if sh.hub.need_key.swap(false, Relaxed) {
+        let idle = sh.clock.elapsed().saturating_sub(pushed);
+        // Quem acabou de chegar espera um instante pela imagem de agora, não vê a antiga.
+        let old = !fresh && back.elapsed() < Duration::from_millis(300);
+        let repeat = !old && (sh.hub.need_key.load(Relaxed) || idle >= KEEP || pipe.enc.in_flight > 0 && idle >= Duration::from_millis(40).max(period * 2));
+        if result.is_ok() && has_image && (fresh || repeat) && pipe.enc.ready() && pipe.enc.in_flight < 5 {
+            let now = sh.clock.elapsed();
+            if sh.hub.need_key.swap(false, Relaxed) || now.saturating_sub(whole) >= WHOLE {
                 pipe.enc.force_key();
+                whole = now;
             }
-            let pts = (next.as_micros() as u64).max(last_pts + 1000);
+            if share.frame(now.saturating_sub(pushed).as_secs_f32() / period.as_secs_f32()) {
+                pipe.enc.set_bitrate((bitrate as f32 * share.now) as u32);
+            }
+            stat_still += now.saturating_sub(pushed).saturating_sub(period);
+            pushed = now;
+            (sent, fresh) = (true, false);
+            let pts = (now.as_micros() as u64).max(last_pts + 1000);
             last_pts = pts;
             result = pipe.enc.push(&pipe.ring[slot], pts);
         }
@@ -554,9 +659,11 @@ fn video(sh: &Shared) -> Result<(), String> {
             result = pipe.enc.drain(&mut packets);
         }
 
-        // 5. Espera a hora do próximo quadro, já despachando o que ficar pronto.
-        let period = Duration::from_nanos(1_000_000_000 / pipe.fps as u64);
-        next += period;
+        // 5. Espera a hora do próximo quadro e a chegada dele, já despachando o que ficar pronto.
+        // Um tiquinho mais cedo a cada vez, até andar junto com a tela: o quadro sai assim que chega.
+        if sent {
+            next += period - period / 64;
+        }
         let now = sh.clock.elapsed();
         if now > next + period {
             next = now; // atrasou: pula quadros em vez de acumular
@@ -564,6 +671,7 @@ fn video(sh: &Shared) -> Result<(), String> {
         loop {
             for p in packets.drain(..) {
                 stat_n += 1;
+                stat_bytes += p.data.len();
                 let header = (pipe.enc.sps.clone(), pipe.enc.pps.clone());
                 if p.key && header != sent_header && header.0.len() > 4 {
                     let q = pipe.quality;
@@ -586,20 +694,47 @@ fn video(sh: &Shared) -> Result<(), String> {
                 // evita buracos quando um quadro atrasa; o próximo corta o que sobrar.
                 let time = p.pts * 9 / 100;
                 seq += 1;
-                let frag = mp4::fragment(seq, time, &[(&p.data, 135_000 / pipe.fps, p.key)]);
+                let frag = mp4::fragment(seq, time, &[(&p.data, STILL.max(135_000 / pipe.fps), p.key)]);
                 sh.hub.send_video(frag, p.key, time);
             }
-            let left = next.saturating_sub(sh.clock.elapsed());
+            let now = sh.clock.elapsed();
+            let left = next.saturating_sub(now);
+            let busy = pipe.enc.in_flight > 0;
             if left.is_zero() {
-                break;
-            }
-            if pipe.enc.in_flight > 0 && left > Duration::from_millis(2) {
-                pacer.sleep(Duration::from_millis(1));
-                if result.is_ok() {
-                    result = pipe.enc.drain(&mut packets);
+                // Já pode sair outro: falta chegar a imagem.
+                let still = (pushed + KEEP).saturating_sub(now);
+                if fresh || result.is_err() || still.is_zero() || sh.hub.need_key.load(Relaxed) || sh.version.load(Relaxed) != seen {
+                    if !sent {
+                        pacer.sleep(Duration::from_millis(1)); // o codificador ainda não pôde receber
+                    }
+                    break;
                 }
+                let nap = still.min(Duration::from_millis(if busy { 1 } else { 15 }));
+                match full.as_ref().or(cap.as_ref()) {
+                    Some(c) => {
+                        if c.wait(nap) {
+                            break;
+                        }
+                    }
+                    None => pacer.sleep(nap),
+                }
+                if !busy {
+                    if sh.stop.load(Relaxed) || sh.hub.viewers() == 0 {
+                        break;
+                    }
+                    continue;
+                }
+            } else if busy && left > Duration::from_millis(2) {
+                pacer.sleep(Duration::from_millis(1));
             } else {
                 pacer.sleep(left);
+                continue;
+            }
+            if result.is_ok() {
+                result = pipe.enc.drain(&mut packets);
+            }
+            if busy && pipe.enc.in_flight > 0 && sh.clock.elapsed().saturating_sub(pushed) >= Duration::from_millis(40).max(period * 2) {
+                break;
             }
         }
 
@@ -613,6 +748,8 @@ fn video(sh: &Shared) -> Result<(), String> {
             cap = None;
             full = None;
             has_image = false;
+            fresh = false;
+            share = Share::new();
             pipe = Pipeline::build(None, &wanted, sh)?;
             sent_header = Default::default();
             continue;
@@ -623,13 +760,16 @@ fn video(sh: &Shared) -> Result<(), String> {
         if t >= 1.0 {
             {
                 let mut st = sh.status.hold();
-                st.fps = stat_n as f32 / t;
+                // Quadro igual ao anterior não é codificado, mas quem assiste vê o mesmo ritmo.
+                st.fps = (stat_n as f32 / t + stat_still.as_secs_f32() / t * pipe.fps as f32).min(pipe.fps as f32);
+                st.encoded = stat_n as f32 / t;
                 st.mbps = sh.hub.bytes.swap(0, Relaxed) as f32 * 8.0 / 1e6 / t;
             }
             if stat_n > 0 {
                 failures = 0;
             }
-            stat_n = 0;
+            share.check(stat_bytes as f32 * 8.0 / t / bitrate as f32);
+            (stat_n, stat_bytes, stat_still) = (0, 0, Duration::ZERO);
             stat_t = Instant::now();
             let drops = sh.hub.drops.swap(0, Relaxed) as usize;
             // Só baixa a qualidade de todos se pelo menos metade estiver travando.
@@ -646,9 +786,47 @@ fn video(sh: &Shared) -> Result<(), String> {
             };
             if new != bitrate {
                 bitrate = new;
-                pipe.enc.set_bitrate(bitrate);
+                pipe.enc.set_bitrate((bitrate as f32 * share.now) as u32);
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repetidos_cedem_a_parte_deles_para_os_quadros_de_verdade() {
+        let feed = |s: &mut Share, gap: f32, n: usize| (0..n).for_each(|_| {
+            s.since -= Duration::from_millis((gap * 17.0) as u64);
+            s.frame(gap);
+        });
+        let mut s = Share::new();
+        feed(&mut s, 1.0, 60);
+        assert_eq!(s.now, 1.0);
+        // Um quadro perdido de vez em quando não mexe em nada.
+        (0..10).for_each(|_| {
+            feed(&mut s, 1.0, 9);
+            feed(&mut s, 2.0, 1);
+        });
+        assert_eq!(s.now, 1.0);
+        // Vídeo de 30 em transmissão de 60: cada quadro leva o dobro.
+        feed(&mut s, 2.0, 60);
+        assert!((s.now - 2.0).abs() < 0.2, "{}", s.now);
+        // Parado: tem teto. O movimento voltou: cai em três quadros.
+        feed(&mut s, 6.0, 60);
+        assert!((2.6..=Share::MAX).contains(&s.now), "{}", s.now);
+        feed(&mut s, 1.0, 3);
+        assert_eq!(s.now, 1.0);
+        // Ritmo irregular (1, 3, 2...): vale a média.
+        (0..30).for_each(|_| [1.0, 3.0, 2.0].iter().for_each(|g| feed(&mut s, *g, 1)));
+        assert!((s.now - 2.0).abs() < 0.3, "{}", s.now);
+        // O codificador que já se ajusta sozinho não estoura a internet.
+        feed(&mut s, 2.0, 60);
+        s.check(2.0);
+        feed(&mut s, 2.0, 60);
+        assert!(s.now < 1.2, "{}", s.now);
+    }
 }

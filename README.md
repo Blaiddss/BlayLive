@@ -75,6 +75,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Link novo a cada transmissão:** ao parar, o antigo deixa de funcionar.
 - **Tempo real:** cada quadro aparece assim que chega, sem gravar nem guardar o vídeo. Se a internet de alguém falhar, ele pula para o agora em vez de ficar atrasado.
 - **Player simples,** em português ou inglês conforme o navegador de quem assiste: volume até 300%, tela cheia e miniplayer.
+- **Leve na placa de vídeo:** só processa imagem nova. O que se repete na tela não gasta de novo.
 - **Leve:** com outra janela na frente e sem transmitir, quase não usa processador.
 
 O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) chegou a 65 fps.

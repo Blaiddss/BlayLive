@@ -73,6 +73,7 @@ As with any internet access, these services receive your IP address. See the pri
 - **A new link for every stream:** once you stop, the old one no longer works.
 - **Real time:** each frame shows up as soon as it arrives, and the video is never recorded or stored. If someone's connection stutters, it jumps to the present instead of falling behind.
 - **Simple player,** in English or Portuguese depending on the viewer's browser: volume, full screen and picture-in-picture.
+- **Easy on the graphics card:** only new images are processed. What repeats on screen costs nothing again.
 - **Light:** with another window in front and no stream running, it barely uses the CPU.
 
 4K at 120 fps depends on the GPU: an integrated AMD Radeon (Ryzen 5 5500U) reached 65 fps.

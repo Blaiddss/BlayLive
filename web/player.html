@@ -290,7 +290,7 @@ const buffered={
     if(v.paused&&!document.hidden)this.play();
     if(v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.1){v.currentTime=b.start(i)+.02;skipped++;break}
     if(lag>GAP+.7){v.currentTime=e-GAP;skipped++}
-    v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(2)},
+    v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(3)},
   start(){},
   apply(){
     const x=heard();if(x>1)mixer.tap();

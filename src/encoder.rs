@@ -649,6 +649,11 @@ impl Aac {
 mod tests {
     use super::*;
 
+    /// Ajustes de cada caso do `mede_codificador`, em variáveis BLAY_*.
+    fn tune(k: &str) -> Option<u32> {
+        std::env::var(format!("BLAY_{k}")).ok()?.parse().ok()
+    }
+
     #[test]
     fn separa_nals() {
         let d = [
@@ -673,5 +678,226 @@ mod tests {
         // Cabeçalho cortado ou estranho: devolve igual.
         assert_eq!(no_reorder(&sem[..5]), sem[..5]);
         assert!(!novo.windows(3).any(|w| w[0] == 0 && w[1] == 0 && w[2] < 3));
+    }
+
+    /// Cena de jogo de mentira: fundo cheio de detalhe andando, objetos e um painel parado.
+    fn scene(w: usize, h: usize, frames: usize) -> Vec<Vec<u8>> {
+        let rnd = |x: usize, y: usize| {
+            let v = (x as u32).wrapping_mul(374_761_393).wrapping_add((y as u32).wrapping_mul(668_265_263));
+            let v = (v ^ (v >> 13)).wrapping_mul(1_274_126_177);
+            ((v ^ (v >> 16)) & 255) as f32
+        };
+        let noise = |x: f32, y: f32| {
+            let (i, j) = (x.floor(), y.floor());
+            let (f, g) = (x - i, y - j);
+            let (i, j) = (i as usize, j as usize);
+            let a = rnd(i, j) * (1.0 - f) + rnd(i + 1, j) * f;
+            let b = rnd(i, j + 1) * (1.0 - f) + rnd(i + 1, j + 1) * f;
+            a * (1.0 - g) + b * g
+        };
+        let (tw, th) = (w + frames * 7 + 2, h + frames * 2 + 2);
+        let big: Vec<u8> = (0..tw * th)
+            .map(|i| {
+                let (x, y) = ((i % tw) as f32, (i / tw) as f32);
+                (0.45 * noise(x / 90.0, y / 90.0) + 0.27 * noise(x / 23.0, y / 23.0) + 0.17 * noise(x / 6.0, y / 6.0) + 0.11 * noise(x / 2.0, y / 2.0)) as u8
+            })
+            .collect();
+        (0..frames)
+            .map(|t| {
+                let mut f = vec![0u8; w * h * 3 / 2];
+                for y in 0..h {
+                    let o = (y + t * 2) * tw + t * 7;
+                    for x in 0..w {
+                        f[y * w + x] = 16 + (big[o + x] as u32 * 219 / 255) as u8;
+                    }
+                }
+                for y in 0..h / 2 {
+                    for x in 0..w / 2 {
+                        let v = big[(y * 2 + t * 2) * tw + x * 2 + t * 7] as i32;
+                        f[w * h + y * w + x * 2] = (128 + (v - 128) / 3) as u8;
+                        f[w * h + y * w + x * 2 + 1] = (128 - (v - 128) / 4) as u8;
+                    }
+                }
+                for k in 0..14usize {
+                    let (cx, cy) = ((k * 211 + t * (5 + k)) % w, (k * 137 + t * (2 + k % 5)) % h);
+                    for y in cy..(cy + 70).min(h) {
+                        for x in cx..(cx + 70).min(w) {
+                            f[y * w + x] = if (x - cx) / 7 % 2 == (y - cy) / 7 % 2 { 210 } else { 60 };
+                        }
+                    }
+                }
+                for y in 40..170 {
+                    for x in 40..560 {
+                        f[y * w + x] = if y % 22 > 6 && rnd(x / 3, y / 3) > 140.0 { 235 } else { 24 };
+                    }
+                }
+                f
+            })
+            .collect()
+    }
+
+    fn upload(gpu: &Gpu, w: u32, h: u32, px: &[u8], bind: u32) -> ID3D11Texture2D {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_NV12,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT, BindFlags: bind, CPUAccessFlags: 0, MiscFlags: 0,
+        };
+        let data = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr() as *const _, SysMemPitch: w, SysMemSlicePitch: px.len() as u32 };
+        let mut t = None;
+        unsafe { gpu.device.CreateTexture2D(&desc, Some(&data), Some(&mut t)).unwrap() };
+        t.unwrap()
+    }
+
+    /// Abre o vídeo com o decodificador do Windows e devolve os quadros em NV12.
+    fn decode(sps: &[u8], pps: &[u8], packets: &[Packet], w: usize, h: usize, each: &mut dyn FnMut(usize, &[u8], usize, usize)) {
+        unsafe {
+            let info = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+            let (mut list, mut n) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
+            MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT, Some(&info), None, &mut list, &mut n).unwrap();
+            let mft: IMFTransform = std::ptr::read(list).unwrap().ActivateObject().unwrap();
+            let i = MFCreateMediaType().unwrap();
+            i.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).unwrap();
+            i.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).unwrap();
+            i.SetUINT64(&MF_MT_FRAME_SIZE, pack(w as u32, h as u32)).unwrap();
+            mft.SetInputType(0, &i, 0).unwrap();
+            let nv12 = |mft: &IMFTransform| {
+                for k in 0.. {
+                    let t = mft.GetOutputAvailableType(0, k).unwrap();
+                    if t.GetGUID(&MF_MT_SUBTYPE).unwrap() == MFVideoFormat_NV12 {
+                        mft.SetOutputType(0, &t, 0).unwrap();
+                        let s = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap();
+                        return ((s >> 32) as usize, s as u32 as usize);
+                    }
+                }
+                unreachable!()
+            };
+            let mut size = nv12(&mft);
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0).unwrap();
+            let mut count = 0;
+            let mut pull = |size: &mut (usize, usize)| loop {
+                let s = MFCreateSample().unwrap();
+                s.AddBuffer(&MFCreateMemoryBuffer((size.0 * size.1 * 3 / 2).max(4_000_000) as u32).unwrap()).unwrap();
+                let mut buf = [MFT_OUTPUT_DATA_BUFFER { pSample: ManuallyDrop::new(Some(s)), ..Default::default() }];
+                let mut st = 0;
+                let r = mft.ProcessOutput(0, &mut buf, &mut st);
+                let s = ManuallyDrop::take(&mut buf[0].pSample);
+                match r {
+                    Ok(()) => {
+                        let b = s.unwrap().ConvertToContiguousBuffer().unwrap();
+                        let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+                        b.Lock(&mut p, None, Some(&mut n)).unwrap();
+                        each(count, std::slice::from_raw_parts(p, n as usize), size.0, size.1);
+                        count += 1;
+                        b.Unlock().unwrap();
+                    }
+                    Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => *size = nv12(&mft),
+                    Err(_) => return,
+                }
+            };
+            for (k, p) in packets.iter().enumerate() {
+                let mut d = Vec::new();
+                if p.key {
+                    for x in [sps, pps] {
+                        d.extend([0, 0, 0, 1]);
+                        d.extend(x);
+                    }
+                }
+                let mut at = 0;
+                while at < p.data.len() {
+                    let n = u32::from_be_bytes(p.data[at..at + 4].try_into().unwrap()) as usize;
+                    d.extend([0, 0, 0, 1]);
+                    d.extend(&p.data[at + 4..at + 4 + n]);
+                    at += 4 + n;
+                }
+                let b = MFCreateMemoryBuffer(d.len() as u32).unwrap();
+                let mut q = std::ptr::null_mut();
+                b.Lock(&mut q, None, None).unwrap();
+                std::ptr::copy_nonoverlapping(d.as_ptr(), q, d.len());
+                b.Unlock().unwrap();
+                b.SetCurrentLength(d.len() as u32).unwrap();
+                let s = MFCreateSample().unwrap();
+                s.AddBuffer(&b).unwrap();
+                s.SetSampleTime(k as i64 * 166_667).unwrap();
+                while mft.ProcessInput(0, &s, 0).is_err() {
+                    pull(&mut size);
+                }
+                pull(&mut size);
+            }
+            let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+            pull(&mut size);
+        }
+    }
+
+    /// Custo e qualidade de cada ajuste do codificador da placa.
+    #[test]
+    #[ignore]
+    fn mede_codificador() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+        }
+        let a = crate::gfx::adapters().into_iter().find(|a| has_hardware(a.luid)).unwrap();
+        println!("{}", a.name);
+        let gpu = Gpu::new(Some(a.luid)).unwrap();
+        let (w, h, n) = (1920u32, 1080u32, 45usize);
+        let frames = scene(w as usize, h as usize, n);
+        let order: Vec<usize> = (0..240).map(|i| { let k = i % (2 * n - 2); if k < n { k } else { 2 * n - 2 - k } }).collect();
+        let cases = std::env::var("BLAY_CASOS").unwrap_or("60fps=;30fps-repete=REP:2;30fps-pula=REP:2,PULA:1;30fps-pula-2x=REP:2,PULA:1,KBPS:16000".into());
+        for case in cases.split(';') {
+            let (name, sets) = case.split_once('=').unwrap();
+            for k in ["REP", "PULA", "KBPS"] {
+                std::env::remove_var(format!("BLAY_{k}"));
+            }
+            for (k, v) in sets.split(',').filter_map(|s| s.split_once(':')) {
+                std::env::set_var(format!("BLAY_{k}"), v);
+            }
+            let tex: Vec<_> = frames.iter().map(|f| upload(&gpu, w, h, f, D3D11_BIND_RENDER_TARGET.0 as u32)).collect();
+            let cfg = VideoConfig { width: w, height: h, fps: 60, bitrate: tune("KBPS").unwrap_or(8000) * 1000 };
+            // REP = quantas vezes cada imagem se repete; PULA = não manda as repetidas.
+            let rep = tune("REP").unwrap_or(1) as usize;
+            let order: Vec<(usize, usize)> = (0..240).map(|i| (i, order[i / rep])).filter(|(i, _)| tune("PULA").is_none() || i % rep == 0).collect();
+            let mut enc = Encoder::new(&gpu, Some(a.luid), cfg).unwrap();
+            let mut out = Vec::new();
+            let run = |enc: &mut Encoder, out: &mut Vec<Packet>, depth: u32| {
+                let begin = std::time::Instant::now();
+                let mut lat = 0.0;
+                for (i, k) in order.iter() {
+                    enc.drain(out).unwrap();
+                    while !enc.ready() || enc.in_flight >= depth {
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                        enc.drain(out).unwrap();
+                    }
+                    enc.push(&tex[*k], *i as u64 * 16_667).unwrap();
+                }
+                while enc.in_flight > 0 && begin.elapsed().as_secs() < 20 {
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                    enc.drain(out).unwrap();
+                }
+                lat += begin.elapsed().as_secs_f64();
+                lat
+            };
+            let secs = run(&mut enc, &mut out, 4);
+            let got = out.len();
+            let bytes: usize = out.iter().map(|p| p.data.len()).sum();
+            let (mut mse, mut worst, mut count) = (0f64, 0f64, 0);
+            decode(&enc.sps, &enc.pps, &out, w as usize, h as usize, &mut |i, d, sw, _| {
+                if i < 30 || i % if rep > 1 { 3 } else { 4 } != 0 { return; }
+                let src = &frames[order[i].1];
+                let mut e = 0u64;
+                for y in 0..h as usize {
+                    for x in 0..w as usize {
+                        let v = src[y * w as usize + x] as i64 - d[y * sw + x] as i64;
+                        e += (v * v) as u64;
+                    }
+                }
+                let e = e as f64 / (w * h) as f64;
+                mse += e;
+                worst = worst.max(e);
+                count += 1;
+            });
+            let psnr = |m: f64| 10.0 * (65025.0 / m.max(0.01)).log10();
+            println!("{name:<12} {:>5.0} fps no maximo = {:>4.1}% do chip a 60 | {:>5.2} Mbps | PSNR {:.2} dB, pior {:.2} | {got} quadros, perfil {} nivel {}",
+                got as f64 / secs, 6000.0 * secs / got as f64, bytes as f64 * 8.0 / 4.0 / 1e6, psnr(mse / count.max(1) as f64), psnr(worst), enc.sps[1], enc.sps[3]);
+        }
     }
 }

@@ -15,6 +15,23 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 5, 0],
+        news: &[
+            (
+                "Transmitir usa menos a placa de vídeo: imagem repetida não é mais processada. Com um vídeo ou jogo de 30 quadros na tela, o trabalho cai para cerca da metade.",
+                "Streaming uses less of the graphics card: repeated images are no longer processed. With a 30 fps video or game on screen, the work drops to about half.",
+            ),
+            (
+                "A internet que ia para as imagens repetidas agora vai para as de verdade, que ficam mais nítidas.",
+                "The bandwidth spent on repeated images now goes to the real ones, which look sharper.",
+            ),
+            (
+                "Sem ninguém assistindo, a captura da tela descansa e volta sozinha quando alguém entra.",
+                "With nobody watching, the screen capture rests and comes back by itself when someone joins.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 4, 8],
         news: &[
             (

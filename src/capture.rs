@@ -2,9 +2,10 @@
 use crate::gfx::{Gpu, Scaler};
 use crate::lang::Msg;
 use crate::{msg, procs};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, Result, BOOL, PWSTR};
-use windows::Foundation::TimeSpan;
+use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -13,6 +14,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
@@ -228,8 +230,52 @@ pub fn exclusive_fullscreen_monitor(t: Target) -> Option<Target> {
     }
 }
 
+/// Aviso do Windows de que chegou um quadro novo.
+struct Signal(HANDLE);
+
+unsafe impl Send for Signal {}
+unsafe impl Sync for Signal {}
+
+impl Drop for Signal {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Atualizações por segundo do monitor onde o alvo está.
+fn refresh_rate(target: Target) -> u32 {
+    unsafe {
+        let m = match target {
+            Target::Screen(m) => HMONITOR(m as _),
+            Target::Window(h) => MonitorFromWindow(HWND(h as _), MONITOR_DEFAULTTONEAREST),
+        };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(m, &mut info.monitorInfo as *mut _ as *mut _);
+        let _ = EnumDisplaySettingsW(windows::core::PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode);
+        mode.dmDisplayFrequency
+    }
+}
+
+/// Intervalo mínimo entre as cópias que o Windows faz da imagem, em 100 ns. Cada cópia gasta a
+/// placa, então pede só as que serão usadas: em um monitor de 240 Hz, uma a cada quatro para 60
+/// quadros por segundo. O meio ciclo de folga evita perder a hora por um triz.
+fn update_interval(hz: u32, fps: u32) -> i64 {
+    let hz = if hz < 24 { 60.0 } else { hz as f64 };
+    let every = (hz / fps.max(1) as f64 + 0.02).floor().max(1.0);
+    ((every - 0.5) * 10_000_000.0 / hz) as i64
+}
+
 pub struct Capturer {
     gpu: Gpu,
+    signal: Arc<Signal>,
+    token: i64,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
@@ -262,17 +308,30 @@ impl Capturer {
             // Windows 11: sem a borda amarela e sem o limite padrão de 60 quadros.
             let _ = session.SetIsBorderRequired(false);
             let _ = session.SetMinUpdateInterval(TimeSpan {
-                Duration: 10_000_000 / (fps.max(1) as i64 * 2),
+                Duration: update_interval(refresh_rate(target), fps),
             });
+            let signal = Arc::new(Signal(CreateEventW(None, false, false, None)?));
+            let s = signal.clone();
+            let token = pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+                let _ = SetEvent(s.0);
+                Ok(())
+            }))?;
             session.StartCapture()?;
             Ok(Self {
                 gpu: gpu.clone(),
+                signal,
+                token,
                 pool,
                 session,
                 size,
                 held: None,
             })
         }
+    }
+
+    /// Espera chegar um quadro novo, no máximo por `d`.
+    pub fn wait(&self, d: Duration) -> bool {
+        unsafe { WaitForSingleObject(self.signal.0, d.as_millis().max(1) as u32) == WAIT_OBJECT_0 }
     }
 
     /// Quadro mais novo disponível, se houver algum desde a última chamada.
@@ -303,6 +362,7 @@ impl Capturer {
 impl Drop for Capturer {
     fn drop(&mut self) {
         self.held = None;
+        let _ = self.pool.RemoveFrameArrived(self.token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -374,5 +434,24 @@ impl Thumbnailer {
             self.gpu.ctx.Unmap(&self.staging, 0);
         }
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn so_pede_as_copias_que_vai_usar() {
+        // Quantos quadros por segundo o Windows entrega: ele só copia a cada volta do monitor.
+        let got = |hz: u32, fps: u32| {
+            let turn = 10_000_000.0 / hz as f64;
+            (hz as f64 / (update_interval(hz, fps) as f64 / turn).ceil()).round() as u32
+        };
+        assert_eq!([60, 120, 144, 165, 240, 360].map(|hz| got(hz, 60)), [60, 60, 72, 83, 60, 60]);
+        assert_eq!([59, 75, 144].map(|hz| got(hz, 60)), [59, 75, 72]);
+        assert_eq!([60, 144].map(|hz| got(hz, 30)), [30, 36]);
+        assert_eq!([60, 120, 144].map(|hz| got(hz, 120)), [60, 120, 144]);
+        assert!(update_interval(0, 60) > 0 && update_interval(60, 0) > 0);
     }
 }
