@@ -606,7 +606,7 @@ fn video(sh: &Shared) -> Result<(), String> {
         }
         if let Some(f) = frame {
             let s = (slot + 1) % RING;
-            if pipe.scaler.convert(&f.texture, f.content, &pipe.ring[s]).is_ok() {
+            if pipe.scaler.convert(&f.texture, f.content, f.mark.as_ref(), &pipe.ring[s]).is_ok() {
                 slot = s;
                 has_image = true;
                 fresh = true;
@@ -710,7 +710,7 @@ fn video(sh: &Shared) -> Result<(), String> {
                     break;
                 }
                 let nap = still.min(Duration::from_millis(if busy { 1 } else { 15 }));
-                match full.as_ref().or(cap.as_ref()) {
+                match full.as_mut().or(cap.as_mut()) {
                     Some(c) => {
                         if c.wait(nap) {
                             break;

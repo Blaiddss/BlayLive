@@ -208,7 +208,7 @@ mod tests {
         let win = std::env::var("SystemRoot").unwrap();
         // Nos arquivos do Windows, ele troca o começo (10.0) por 6.2, por compatibilidade: vale o resto.
         let v = file_version(&Path::new(&win).join("System32/notepad.exe"));
-        assert!(v.is_some_and(|v| v[2] >= 22000), "{v:?}");
+        assert!(v.is_some_and(|v| v[2] >= 19041), "{v:?}");
         assert_eq!(file_version(Path::new("nao-existe.exe")), None);
         assert_eq!(file_version(Path::new("Cargo.toml")), None);
     }

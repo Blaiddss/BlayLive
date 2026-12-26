@@ -15,6 +15,7 @@ mod server;
 mod tunnel;
 mod ui;
 mod update;
+mod win10;
 
 use engine::{Device, Quality, Wanted};
 use std::time::Duration;
@@ -22,8 +23,11 @@ use std::time::Duration;
 fn main() {
     guard::install();
     lang::from_windows();
-    if !windows_11() {
-        alert(lang::tr("O BlayLive funciona somente no Windows 11.", "BlayLive only works on Windows 11."));
+    if !supported() {
+        alert(lang::tr(
+            "O BlayLive funciona no Windows 11 e no Windows 10 versão 2004 ou mais nova.\n\nNo Windows 10, abra Configurações > Atualização e Segurança > Windows Update para atualizar.",
+            "BlayLive works on Windows 11 and on Windows 10 version 2004 or newer.\n\nOn Windows 10, open Settings > Update & Security > Windows Update to update.",
+        ));
         return;
     }
     unsafe {
@@ -40,13 +44,14 @@ fn main() {
     }
 }
 
-fn windows_11() -> bool {
+/// 19041 = Windows 10 versão 2004, o primeiro que separa o som por programa.
+fn supported() -> bool {
     use windows::Wdk::System::SystemServices::RtlGetVersion;
     let mut v = windows::Win32::System::SystemInformation::OSVERSIONINFOW {
         dwOSVersionInfoSize: 276,
         ..Default::default()
     };
-    unsafe { RtlGetVersion(&mut v).is_ok() && v.dwMajorVersion >= 10 && v.dwBuildNumber >= 22000 }
+    unsafe { RtlGetVersion(&mut v).is_ok() && v.dwMajorVersion >= 10 && v.dwBuildNumber >= 19041 }
 }
 
 fn alert(text: &str) {

@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download BlayLive.exe</b></a> · Windows 11 · 26 MB · free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download BlayLive.exe</b></a> · Windows 10 and 11 · 26 MB · free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela.png)
 
@@ -64,6 +64,7 @@ As with any internet access, these services receive your IP address. See the pri
 
 - **One app or the whole screen.** In app mode, only that app's sound is sent. In full screen mode, the PC's sound is sent.
 - **The Discord app is never in the sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser.
+- **Windows 10 and 11:** it works the same on both. On Windows 10, you need version 2004 or newer.
 - **English or Portuguese,** switched on the spot.
 - **Five themes:** Black, Red, Dark blue, Purple and Forest green.
 - **Easy updates:** when a new version is out, a button downloads it and replaces the app.
@@ -82,7 +83,7 @@ As with any internet access, these services receive your IP address. See the pri
 
 | Part | File | What it does |
 |---|---|---|
-| Capture | `src/capture.rs`, `src/gfx.rs` | Windows Graphics Capture; scales and converts on the GPU |
+| Capture | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs` | Windows Graphics Capture; scales and converts on the GPU |
 | Video | `src/encoder.rs` | H.264 on the GPU's video chip or on the CPU (Media Foundation) |
 | Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |

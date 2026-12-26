@@ -157,8 +157,10 @@ pub enum Tap {
 /// Decide o que gravar. `app` = PID do aplicativo, ou `None` para o PC inteiro.
 /// `sessions` = processos que têm áudio aberto agora. `me` = o BlayLive.
 ///
+/// `exclude` = este Windows sabe gravar "tudo menos um programa".
+///
 /// Garantia: nenhum `Tap` devolvido inclui um processo do programa Discord.
-pub fn plan(tree: &Tree, app: Option<u32>, sessions: &[u32], me: u32) -> Vec<Tap> {
+pub fn plan(tree: &Tree, app: Option<u32>, sessions: &[u32], me: u32, exclude: bool) -> Vec<Tap> {
     let above_discord = |pid: u32| tree.discords().any(|d| tree.lineage(d).contains(&pid));
 
     // Junta os processos com som, um a um, pulando o Discord e quem é "pai" dele.
@@ -195,6 +197,7 @@ pub fn plan(tree: &Tree, app: Option<u32>, sessions: &[u32], me: u32) -> Vec<Tap
             }
             vec![Tap::Only(root)]
         }
+        None if !exclude => one_by_one(&|_| true),
         None => match tree.discord_roots().as_slice() {
             [] => vec![Tap::AllExcept(me)],
             [one] => {
@@ -234,7 +237,7 @@ mod tests {
 
     #[test]
     fn pc_inteiro_tira_so_o_programa_discord() {
-        let p = plan(&tree(&base()), None, &[21, 31, 41], 99);
+        let p = plan(&tree(&base()), None, &[21, 31, 41], 99, true);
         assert_eq!(p, vec![Tap::AllExcept(20)]);
     }
 
@@ -242,14 +245,14 @@ mod tests {
     fn sem_discord_grava_tudo() {
         let mut b = base();
         b.retain(|x| x.2 != "Discord.exe");
-        assert_eq!(plan(&tree(&b), None, &[], 99), vec![Tap::AllExcept(99)]);
+        assert_eq!(plan(&tree(&b), None, &[], 99, true), vec![Tap::AllExcept(99)]);
     }
 
     #[test]
     fn servico_do_discord_nao_conta_como_segundo_discord() {
         let mut b = base();
         b.push((60, 5, "DiscordSystemHelper.exe"));
-        assert_eq!(plan(&tree(&b), None, &[21, 31], 99), vec![Tap::AllExcept(20)]);
+        assert_eq!(plan(&tree(&b), None, &[21, 31], 99, true), vec![Tap::AllExcept(20)]);
     }
 
     #[test]
@@ -257,41 +260,41 @@ mod tests {
         let mut b = base();
         b.extend([(70, 21, "firefox.exe"), (71, 70, "firefox.exe"), (80, 20, "valorant.exe")]);
         let t = tree(&b);
-        let p = plan(&t, None, &[21, 71, 80, 31], 99);
+        let p = plan(&t, None, &[21, 71, 80, 31], 99, true);
         assert_eq!(p, vec![Tap::AllExcept(20), Tap::Only(71), Tap::Only(80)]);
-        assert_eq!(plan(&t, Some(71), &[], 99), vec![Tap::Only(70)]);
+        assert_eq!(plan(&t, Some(71), &[], 99, true), vec![Tap::Only(70)]);
     }
 
     #[test]
     fn discord_feito_com_webview_fica_mudo() {
         let t = tree(&[(10, 0, "explorer.exe"), (20, 10, "Dorion.exe"), (22, 20, "msedgewebview2.exe"), (23, 22, "msedgewebview2.exe")]);
-        assert_eq!(plan(&t, None, &[23], 99), vec![Tap::AllExcept(20)]);
-        assert!(plan(&t, Some(23), &[23], 99).is_empty());
+        assert_eq!(plan(&t, None, &[23], 99, true), vec![Tap::AllExcept(20)]);
+        assert!(plan(&t, Some(23), &[23], 99, true).is_empty());
     }
 
     #[test]
     fn dois_discords_grava_um_por_um() {
         let mut b = base();
         b.push((50, 10, "DiscordCanary.exe"));
-        let p = plan(&tree(&b), None, &[21, 50, 31, 41, 10, 0, 99], 99);
+        let p = plan(&tree(&b), None, &[21, 50, 31, 41, 10, 0, 99], 99, true);
         assert_eq!(p, vec![Tap::Only(31), Tap::Only(41)]);
     }
 
     #[test]
     fn aplicativo_so_o_proprio_som() {
-        assert_eq!(plan(&tree(&base()), Some(41), &[], 99), vec![Tap::Only(41)]);
-        assert_eq!(plan(&tree(&base()), Some(31), &[], 99), vec![Tap::Only(30)]);
+        assert_eq!(plan(&tree(&base()), Some(41), &[], 99, true), vec![Tap::Only(41)]);
+        assert_eq!(plan(&tree(&base()), Some(31), &[], 99, true), vec![Tap::Only(30)]);
     }
 
     #[test]
     fn discord_nunca_tem_som() {
-        assert!(plan(&tree(&base()), Some(20), &[21], 99).is_empty());
-        assert!(plan(&tree(&base()), Some(21), &[21], 99).is_empty());
+        assert!(plan(&tree(&base()), Some(20), &[21], 99, true).is_empty());
+        assert!(plan(&tree(&base()), Some(21), &[21], 99, true).is_empty());
     }
 
     #[test]
     fn explorador_nao_vaza_o_resto_do_pc() {
-        assert!(plan(&tree(&base()), Some(10), &[21, 31], 99).is_empty());
+        assert!(plan(&tree(&base()), Some(10), &[21, 31], 99, true).is_empty());
     }
 
     #[test]
@@ -299,7 +302,7 @@ mod tests {
         let mut b = base();
         b.retain(|x| x.0 != 20);
         b.push((20, 40, "Discord.exe"));
-        let p = plan(&tree(&b), Some(40), &[21, 41, 40, 31], 99);
+        let p = plan(&tree(&b), Some(40), &[21, 41, 40, 31], 99, true);
         assert_eq!(p, vec![Tap::Only(41)]);
     }
 }

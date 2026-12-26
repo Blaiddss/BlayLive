@@ -15,6 +15,19 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 6, 0],
+        news: &[
+            (
+                "O BlayLive agora funciona no Windows 10 (versão 2004 ou mais nova), com tudo o que tem no Windows 11.",
+                "BlayLive now runs on Windows 10 (version 2004 or newer), with everything it has on Windows 11.",
+            ),
+            (
+                "No Windows 10, transmitir não deixa a borda amarela do Windows em volta da tela ou do aplicativo.",
+                "On Windows 10, streaming does not leave the yellow Windows border around the screen or the app.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 5, 0],
         news: &[
             (

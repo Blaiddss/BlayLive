@@ -1,7 +1,7 @@
 //! Lista de telas/janelas e captura pela Windows Graphics Capture (a mesma API do Discord/OBS).
-use crate::gfx::{Gpu, Scaler};
+use crate::gfx::{Gpu, Mark, Scaler};
 use crate::lang::Msg;
-use crate::{msg, procs};
+use crate::{msg, procs, win10};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, Result, BOOL, PWSTR};
@@ -272,7 +272,75 @@ fn update_interval(hz: u32, fps: u32) -> i64 {
     ((every - 0.5) * 10_000_000.0 / hz) as i64
 }
 
+/// Captura de uma janela ou tela, do jeito que cada Windows faz sem borda em volta.
 pub struct Capturer {
+    way: Way,
+    /// Para voltar ao jeito comum se o do Windows 10 não servir neste PC.
+    again: (Gpu, Target, bool, u32),
+}
+
+enum Way {
+    Plain(Plain),
+    Mirror(win10::Mirror, Plain),
+    Screen(win10::Screen),
+}
+
+impl Capturer {
+    pub fn new(gpu: &Gpu, target: Target, cursor: bool, fps: u32) -> Result<Self> {
+        let special = || -> Result<Way> {
+            Ok(match target {
+                Target::Screen(m) => Way::Screen(win10::Screen::new(gpu, HMONITOR(m as _), cursor)?),
+                Target::Window(h) => {
+                    let m = win10::Mirror::new(gpu, HWND(h as _), cursor)?;
+                    let p = Plain::new(gpu, Target::Window(m.host.hwnd), false, fps)?;
+                    Way::Mirror(m, p)
+                }
+            })
+        };
+        let mirrored = matches!(target, Target::Window(_));
+        let use_it = win10::on() && !win10::plain() && !(mirrored && win10::NO_MIRROR.load(std::sync::atomic::Ordering::Relaxed));
+        let way = match use_it.then(special) {
+            Some(Ok(w)) => w,
+            _ => Way::Plain(Plain::new(gpu, target, cursor, fps)?),
+        };
+        Ok(Self { way, again: (gpu.clone(), target, cursor, fps) })
+    }
+
+    /// Espera chegar um quadro novo, no máximo por `d`.
+    pub fn wait(&mut self, d: Duration) -> bool {
+        match &mut self.way {
+            Way::Plain(p) => p.wait(d),
+            // Só o cursor pode ter mudado: `latest` confere.
+            Way::Mirror(_, p) => {
+                p.wait(d);
+                true
+            }
+            Way::Screen(s) => s.wait(d),
+        }
+    }
+
+    /// Quadro mais novo disponível, se houver algum desde a última chamada.
+    pub fn latest(&mut self) -> Option<Frame> {
+        match &mut self.way {
+            Way::Plain(p) => p.latest(),
+            Way::Screen(s) => s.latest(),
+            Way::Mirror(m, p) => match m.latest(p.latest()) {
+                Ok(f) => f,
+                Err(_) => {
+                    win10::give_up();
+                    let (gpu, target, cursor, fps) = &self.again;
+                    if let Ok(p) = Plain::new(gpu, *target, *cursor, *fps) {
+                        self.way = Way::Plain(p);
+                    }
+                    None
+                }
+            },
+        }
+    }
+}
+
+/// O jeito comum: a Windows Graphics Capture direto no alvo.
+struct Plain {
     gpu: Gpu,
     signal: Arc<Signal>,
     token: i64,
@@ -286,12 +354,14 @@ pub struct Capturer {
 pub struct Frame {
     pub texture: ID3D11Texture2D,
     pub content: (u32, u32),
+    /// Retoque com o cursor do mouse, quando a captura vem sem ele.
+    pub mark: Option<Mark>,
 }
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
-impl Capturer {
-    pub fn new(gpu: &Gpu, target: Target, cursor: bool, fps: u32) -> Result<Self> {
+impl Plain {
+    fn new(gpu: &Gpu, target: Target, cursor: bool, fps: u32) -> Result<Self> {
         unsafe {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
@@ -306,7 +376,9 @@ impl Capturer {
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(cursor);
             // Windows 11: sem a borda amarela e sem o limite padrão de 60 quadros.
-            let _ = session.SetIsBorderRequired(false);
+            if !win10::on() {
+                let _ = session.SetIsBorderRequired(false);
+            }
             let _ = session.SetMinUpdateInterval(TimeSpan {
                 Duration: update_interval(refresh_rate(target), fps),
             });
@@ -329,13 +401,11 @@ impl Capturer {
         }
     }
 
-    /// Espera chegar um quadro novo, no máximo por `d`.
-    pub fn wait(&self, d: Duration) -> bool {
+    fn wait(&self, d: Duration) -> bool {
         unsafe { WaitForSingleObject(self.signal.0, d.as_millis().max(1) as u32) == WAIT_OBJECT_0 }
     }
 
-    /// Quadro mais novo disponível, se houver algum desde a última chamada.
-    pub fn latest(&mut self) -> Option<Frame> {
+    fn latest(&mut self) -> Option<Frame> {
         let mut newest = None;
         while let Ok(f) = self.pool.TryGetNextFrame() {
             newest = Some(f);
@@ -355,11 +425,12 @@ impl Capturer {
         Some(Frame {
             texture,
             content: (content.Width.max(1) as u32, content.Height.max(1) as u32),
+            mark: None,
         })
     }
 }
 
-impl Drop for Capturer {
+impl Drop for Plain {
     fn drop(&mut self) {
         self.held = None;
         let _ = self.pool.RemoveFrameArrived(self.token);
@@ -397,6 +468,9 @@ impl Thumbnailer {
 
     /// Devolve pixels RGBA no tamanho [`THUMB`].
     pub fn shot(&mut self, target: Target) -> Option<Vec<u8>> {
+        if let (true, Target::Screen(m)) = (win10::on(), target) {
+            return win10::photo(HMONITOR(m as _), THUMB);
+        }
         let mut cap = Capturer::new(&self.gpu, target, false, 60).ok()?;
         let start = Instant::now();
         let frame = loop {
@@ -409,7 +483,7 @@ impl Thumbnailer {
             std::thread::sleep(Duration::from_millis(8));
         };
         self.scaler
-            .convert(&frame.texture, frame.content, &self.small)
+            .convert(&frame.texture, frame.content, None, &self.small)
             .ok()?;
         let (w, h) = (THUMB.0 as usize, THUMB.1 as usize);
         let mut out = vec![255u8; w * h * 4];

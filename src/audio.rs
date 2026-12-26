@@ -1,4 +1,4 @@
-//! Captura de som por processo (Windows 11), sem nunca tocar no Discord.
+//! Captura de som por processo (Windows 10 versão 2004 em diante), sem nunca tocar no Discord.
 use crate::encoder::Aac;
 use crate::engine::Shared;
 use crate::guard::{self, Hold};
@@ -6,7 +6,7 @@ use crate::mp4;
 use crate::procs::{self, Tap, Tree};
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{implement, Interface, Ref, Result, IUnknown, HRESULT};
@@ -21,6 +21,8 @@ const RATE: u64 = 48_000;
 const LATENCY: u64 = 3_360; // 70 ms
 /// Som que se junta antes de tocar uma fonte: um quadro AAC (1024) e mais duas entregas do Windows.
 const CUSHION: usize = 1_920;
+/// Este Windows não sabe gravar "tudo menos um programa": grava cada um e junta.
+static NO_EXCLUDE: AtomicBool = AtomicBool::new(false);
 
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Done(mpsc::Sender<()>);
@@ -224,7 +226,7 @@ fn watch(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
             if checked.is_none_or(|(t, v)| v != version || t.elapsed() > Duration::from_secs(1)) {
                 checked = Some((Instant::now(), version));
                 let app = sh.wanted.hold().source.app_pid();
-                let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me);
+                let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me, !NO_EXCLUDE.load(Relaxed));
                 *wanted.hold() = Some(plan);
             }
         }
@@ -290,6 +292,9 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
                     if !streams.iter().any(|s| s.tap == *tap) {
                         match Stream::open(*tap) {
                             Ok(s) => streams.push(s),
+                            Err(_) if matches!(tap, Tap::AllExcept(_)) && !NO_EXCLUDE.swap(true, Relaxed) => {
+                                guard::note("este Windows não grava tudo menos um programa; juntando um por um");
+                            }
                             Err(e) if !warned => {
                                 warned = true;
                                 sh.notice(crate::msg!("Não consegui capturar o som ({e})", "Could not capture the sound ({e})"));
@@ -343,8 +348,8 @@ mod tests {
         ((re * re + im * im).sqrt() / pcm.len().max(1) as f64 * 2.0) as f32
     }
 
-    fn listen(app: Option<u32>) -> Vec<[f32; 2]> {
-        let plan = procs::plan(&Tree::snapshot(), app, &sessions(), std::process::id());
+    fn listen(app: Option<u32>, exclude: bool) -> Vec<[f32; 2]> {
+        let plan = procs::plan(&Tree::snapshot(), app, &sessions(), std::process::id(), exclude);
         let mut s: Vec<Stream> = plan.into_iter().map(|t| Stream::open(t).unwrap()).collect();
         let mut out = vec![[0.0; 2]; 24_000];
         let mut at = 0;
@@ -381,19 +386,22 @@ mod tests {
             .map(|a| Command::new(dir.join(a[0])).current_dir(&dir).args(&a[1..]).spawn().unwrap())
             .collect();
         std::thread::sleep(Duration::from_millis(1200));
-        let app = listen(Some(kids[0].id()));
-        let pc = listen(None);
-        let discord = listen(Some(kids[2].id()));
+        let app = listen(Some(kids[0].id()), true);
+        let pc = listen(None, true);
+        let each = listen(None, false);
+        let discord = listen(Some(kids[2].id()), true);
         for k in &mut kids {
             let _ = k.kill();
             let _ = k.wait();
         }
         let show = |p: &[[f32; 2]]| [level(p, 440.0), level(p, 1000.0), level(p, 2500.0), level(p, 1700.0)];
-        let (app, pc, discord) = (show(&app), show(&pc), show(&discord));
-        println!("[jogo, música, discord, navegador aberto pelo discord]\napp:     {app:?}\npc:      {pc:?}\ndiscord: {discord:?}");
+        let (app, pc, each, discord) = (show(&app), show(&pc), show(&each), show(&discord));
+        println!("[jogo, música, discord, navegador aberto pelo discord]\napp:     {app:?}\npc:      {pc:?}\num a um: {each:?}\ndiscord: {discord:?}");
         let (on, off) = (0.004, 0.0004);
         assert!(app[0] > on && app[1..].iter().all(|v| *v < off), "aplicativo: {app:?}");
-        assert!(pc[0] > on && pc[1] > on && pc[2] < off && pc[3] > on, "PC inteiro: {pc:?}");
+        for pc in [pc, each] {
+            assert!(pc[0] > on && pc[1] > on && pc[2] < off && pc[3] > on, "PC inteiro: {pc:?}");
+        }
         assert!(discord.iter().all(|v| *v < off), "Discord: {discord:?}");
     }
 }

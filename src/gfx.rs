@@ -91,6 +91,11 @@ impl Gpu {
                 .cast::<ID3D11Multithread>()?
                 .SetMultithreadProtected(true);
             let dxgi: IDXGIDevice = device.cast()?;
+            if crate::win10::on() {
+                // A duplicação entrega o quadro bem quando o jogo começa o próximo: sem isto, o
+                // nosso trabalho (pequeno) esperaria o dele terminar.
+                let _ = dxgi.SetGPUThreadPriority(7);
+            }
             let winrt = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
             Ok(Self {
                 vdevice: device.cast()?,
@@ -144,6 +149,35 @@ impl Gpu {
     }
 }
 
+/// Pedaço da imagem redesenhado à parte.
+pub struct Mark {
+    pub texture: ID3D11Texture2D,
+    /// De onde ele saiu, na imagem original.
+    pub area: RECT,
+    /// O que precisa aparecer; o resto de `area` é folga.
+    pub cursor: RECT,
+}
+
+/// Escolhe o trecho da saída que cobre `a..b` da entrada (dentro de `lo..hi`) e cai o mais perto
+/// possível de pontos inteiros, para o retoque não sair deslocado. `size` pontos viram `out`, a
+/// partir de `start`. Devolve (entrada, entrada, saída, saída).
+fn fit(a: i32, b: i32, lo: i32, hi: i32, size: f64, out: f64, start: i32) -> Option<(i32, i32, i32, i32)> {
+    let k = out / size;
+    let edge = |from: i32, to: i32| {
+        let (o0, o1) = ((start as f64 + from as f64 * k).ceil() as i32, (start as f64 + to as f64 * k).floor() as i32);
+        (o0..=o1)
+            .filter(|o| o % 2 == 0)
+            .map(|o| {
+                let at = (o - start) as f64 / k;
+                (((at - at.round()).abs() * 1000.0) as i32, at.round() as i32, o)
+            })
+            .min()
+    };
+    let (_, i0, o0) = edge(lo, a)?;
+    let (_, i1, o1) = edge(b, hi)?;
+    (i1 > i0 && o1 > o0).then_some((i0, i1, o0, o1))
+}
+
 /// Redimensiona (mantendo a proporção, com barras pretas) e converte de cor usando o
 /// bloco de vídeo da GPU. Não gasta CPU nem shaders 3D do jogo.
 pub struct Scaler {
@@ -152,6 +186,8 @@ pub struct Scaler {
     yuv: bool,
     input: Option<(u32, u32)>,
     parts: Option<(ID3D11VideoProcessorEnumerator, ID3D11VideoProcessor)>,
+    /// Outro conversor, só para os retoques.
+    patch: Option<Box<Scaler>>,
 }
 
 impl Scaler {
@@ -162,6 +198,7 @@ impl Scaler {
             yuv,
             input: None,
             parts: None,
+            patch: None,
         }
     }
 
@@ -169,16 +206,12 @@ impl Scaler {
         &mut self,
         src: &ID3D11Texture2D,
         content: (u32, u32),
+        mark: Option<&Mark>,
         dst: &ID3D11Texture2D,
     ) -> Result<()> {
-        unsafe {
+        {
             let mut d = D3D11_TEXTURE2D_DESC::default();
-            src.GetDesc(&mut d);
-            let size = (d.Width, d.Height);
-            if self.input != Some(size) || self.parts.is_none() {
-                self.setup(size)?;
-            }
-            let (penum, vp) = self.parts.as_ref().unwrap();
+            unsafe { src.GetDesc(&mut d) };
             let (cw, ch) = (
                 content.0.clamp(1, d.Width) as f64,
                 content.1.clamp(1, d.Height) as f64,
@@ -200,7 +233,32 @@ impl Scaler {
                 right: (x + w).min(self.out.0 as i32),
                 bottom: (y + h).min(self.out.1 as i32),
             };
+            self.blit(src, from, to, None, dst)?;
+            let Some(m) = mark else { return Ok(()) };
+            let (a, c) = (m.area, m.cursor);
+            let across = fit(c.left, c.right, a.left, a.right, cw, w as f64, x);
+            let down = fit(c.top, c.bottom, a.top, a.bottom, ch, h as f64, y);
+            let (Some((l, r, ol, or)), Some((t, b, ot, ob))) = (across, down) else { return Ok(()) };
+            let from = RECT { left: l - a.left, top: t - a.top, right: r - a.left, bottom: b - a.top };
+            let to = RECT { left: ol, top: ot, right: or, bottom: ob };
+            let (gpu, out, yuv) = (&self.gpu, self.out, self.yuv);
+            let patch = self.patch.get_or_insert_with(|| Box::new(Scaler::new(gpu, out.0, out.1, yuv)));
+            patch.blit(&m.texture, from, to, Some(to), dst)
+        }
+    }
+
+    /// `only`: mexe só neste pedaço da saída.
+    fn blit(&mut self, src: &ID3D11Texture2D, from: RECT, to: RECT, only: Option<RECT>, dst: &ID3D11Texture2D) -> Result<()> {
+        unsafe {
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            src.GetDesc(&mut d);
+            let size = (d.Width, d.Height);
+            if self.input != Some(size) || self.parts.is_none() {
+                self.setup(size)?;
+            }
+            let (penum, vp) = self.parts.as_ref().unwrap();
             let vctx = &self.gpu.vctx;
+            vctx.VideoProcessorSetOutputTargetRect(vp, only.is_some(), only.as_ref().map(|r| r as *const RECT));
             vctx.VideoProcessorSetStreamSourceRect(vp, 0, true, Some(&from));
             vctx.VideoProcessorSetStreamDestRect(vp, 0, true, Some(&to));
 
@@ -283,5 +341,30 @@ impl Scaler {
         self.input = Some(input);
         self.parts = Some((penum, vp));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retoque_cai_no_lugar_certo() {
+        // Sem redimensionar: encaixe exato, com a folga que sobrar.
+        assert_eq!(fit(100, 132, 78, 154, 1920.0, 1920.0, 0), Some((78, 132, 78, 132)));
+        // 1440 para 1080 e uma janela qualquer: cobre o cursor, não sai da folga e quase não desloca.
+        for (size, out, start) in [(2560.0, 1920.0, 0), (1373.0, 1744.0, 88), (3840.0, 1280.0, 0), (800.0, 1920.0, 0)] {
+            for a in (0..size as i32 - 80).step_by(7) {
+                let (lo, hi) = ((a - 22).max(0), (a + 32 + 22).min(size as i32));
+                let (i0, i1, o0, o1) = fit(a, a + 32, lo, hi, size, out, start).unwrap();
+                assert!(i0 >= lo && i0 <= a + 1 && i1 >= a + 31 && i1 <= hi, "{a}: {i0} {i1}");
+                for (i, o) in [(i0, o0), (i1, o1)] {
+                    let off = i as f64 * out / size + start as f64 - o as f64;
+                    assert!(off.abs() < 0.35 * (out / size).max(1.0), "{size}->{out} em {a}: {off}");
+                }
+            }
+        }
+        // Encostado no fim da imagem.
+        assert!(fit(1900, 1920, 1876, 1920, 1920.0, 1920.0, 0).is_some());
     }
 }

@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar o BlayLive.exe</b></a> · Windows 11 · 26 MB · grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar o BlayLive.exe</b></a> · Windows 10 e 11 · 26 MB · grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -66,6 +66,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
 - **O programa Discord nunca vai no som.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador.
+- **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
 - **Português ou inglês,** trocado na hora.
 - **Cinco temas:** Preto, Vermelho, Azul escuro, Roxo e Verde Floresta.
 - **Atualiza sozinho:** quando sai versão nova, aparece um botão que baixa e troca o programa.
@@ -84,7 +85,7 @@ O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) che
 
 | Parte | Arquivo | O que faz |
 |---|---|---|
-| Captura | `src/capture.rs`, `src/gfx.rs` | Windows Graphics Capture; redimensiona e converte na GPU |
+| Captura | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs` | Windows Graphics Capture; redimensiona e converte na GPU |
 | Vídeo | `src/encoder.rs` | H.264 pelo chip da GPU ou pelo processador (Media Foundation) |
 | Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |
