@@ -2,6 +2,7 @@
 use crate::capture::{self, Capturer, Source, Target};
 use crate::encoder::{Encoder, Packet, VideoConfig, AAC_CONFIG};
 use crate::gfx::{Gpu, Scaler};
+use crate::guard::{self, Hold};
 use crate::server::{self, Hub};
 use crate::tunnel::{self, Tunnel};
 use crate::lang::Msg;
@@ -79,16 +80,16 @@ type Hub2 = Arc<Hub>;
 
 impl Shared {
     pub fn notice(&self, text: Msg) {
-        self.status.lock().unwrap().notice = Some((Instant::now(), text));
+        self.status.hold().notice = Some((Instant::now(), text));
     }
 
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        self.status.hold().clone()
     }
 
     /// Troca tela, qualidade ou processador sem interromper a transmissão nem mudar o link.
     pub fn change(&self, w: Wanted) {
-        let mut cur = self.wanted.lock().unwrap();
+        let mut cur = self.wanted.hold();
         if *cur != w {
             *cur = w;
             self.version.fetch_add(1, Relaxed);
@@ -122,18 +123,18 @@ pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, Msg> {
         port,
     });
     let s = sh.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = video(&s) {
-            s.status.lock().unwrap().error = Some(msg!("A captura de vídeo parou: {e}", "Video capture stopped: {e}"));
-        }
-    });
+    guard::spawn("vídeo", move || keep_video(&s));
     let s = sh.clone();
-    std::thread::spawn(move || audio::run(s));
+    guard::spawn("som", move || audio::run(s));
     if public {
         let s = sh.clone();
-        std::thread::spawn(move || link(&s));
+        guard::spawn("link", move || {
+            if guard::catch(|| link(&s)).is_none() {
+                s.status.hold().error = Some(msg!("O link falhou. Pare e comece de novo para gerar outro.", "The link failed. Stop and start again to get a new one."));
+            }
+        });
     } else {
-        sh.status.lock().unwrap().link = Some(sh.local_url());
+        sh.status.hold().link = Some(sh.local_url());
     }
     Ok(sh)
 }
@@ -170,20 +171,23 @@ fn open_tunnel(
 
 /// Chamado quando o programa abre.
 pub fn prepare() {
-    std::thread::spawn(|| {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        guard::spawn("túnel", || {
         if let Ok(port) = server::port() {
-            let mut slot = TUNNEL.lock().unwrap_or_else(|e| e.into_inner());
+            let mut slot = TUNNEL.hold();
             let _ = open_tunnel(&mut slot, port, &|_| {}, &|| false);
         }
+        });
     });
 }
 
 /// Confere se o link abre de verdade pela internet e só então mostra ao usuário.
 fn link(sh: &Shared) {
-    let step = |t: Msg| sh.status.lock().unwrap().step = t;
+    let step = |t: Msg| sh.status.hold().step = t;
     let stopped = || sh.stop.load(Relaxed);
     step(msg!("Liberando o link", "Activating the link"));
-    let mut slot = TUNNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = TUNNEL.hold();
     let mut last = Msg::default();
     for _ in 0..3 {
         if stopped() {
@@ -206,10 +210,10 @@ fn link(sh: &Shared) {
                 long
             }
         };
-        sh.status.lock().unwrap().link = Some(link);
+        sh.status.hold().link = Some(link);
         while !stopped() {
             if !tunnel.alive() {
-                sh.status.lock().unwrap().error =
+                sh.status.hold().error =
                     Some(msg!("O link caiu. Pare e comece de novo para gerar outro.", "The link went down. Stop and start again to get a new one."));
                 return;
             }
@@ -218,7 +222,7 @@ fn link(sh: &Shared) {
         return;
     }
     if !stopped() {
-        sh.status.lock().unwrap().error = Some(msg!("Não consegui criar o link: {last}", "Could not create the link: {last}"));
+        sh.status.hold().error = Some(msg!("Não consegui criar o link: {last}", "Could not create the link: {last}"));
     }
 }
 /// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
@@ -347,7 +351,7 @@ impl Pipeline {
                             msg!("Sua placa não codifica {h}p; usando o processador.", "Your GPU cannot encode {h}p; using the CPU.")
                         });
                     }
-                    sh.status.lock().unwrap().encoder =
+                    sh.status.hold().encoder =
                         if hw.is_some() { "GPU" } else { "CPU" }.into();
                     let mut ring = Vec::new();
                     for _ in 0..RING {
@@ -380,6 +384,34 @@ impl Pipeline {
     }
 }
 
+/// Mantém o vídeo no ar: se a captura falhar (driver reiniciado, memória cheia), recomeça no
+/// mesmo link. Só desiste depois de várias falhas seguidas.
+fn keep_video(sh: &Shared) {
+    let (mut tries, mut worked) = (0u64, false);
+    loop {
+        let began = Instant::now();
+        let e = match guard::catch(|| video(sh)) {
+            Some(Ok(())) => return,
+            Some(Err(e)) => e,
+            None => crate::lang::tr("falha interna", "internal failure").into(),
+        };
+        if sh.stop.load(Relaxed) {
+            return;
+        }
+        guard::note(&format!("o vídeo parou: {e}"));
+        // Se nunca chegou a funcionar, insiste pouco: o aviso precisa aparecer logo.
+        worked |= began.elapsed() > Duration::from_secs(5);
+        let limit = if worked { 10 } else { 2 };
+        tries = if began.elapsed() > Duration::from_secs(60) { 1 } else { tries + 1 };
+        if tries > limit {
+            sh.status.hold().error = Some(msg!("A captura de vídeo parou: {e}", "Video capture stopped: {e}"));
+            return;
+        }
+        sh.notice(msg!("A captura falhou e está recomeçando. O link é o mesmo.", "The capture failed and is restarting. The link is the same."));
+        std::thread::sleep(Duration::from_millis(500 * tries.min(6)));
+    }
+}
+
 fn video(sh: &Shared) -> Result<(), String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -389,7 +421,7 @@ fn video(sh: &Shared) -> Result<(), String> {
     let _speed = FullSpeed::new();
     let pacer = Pacer::new();
     let mut seen = 0u64;
-    let mut wanted = sh.wanted.lock().unwrap().clone();
+    let mut wanted = sh.wanted.hold().clone();
     let mut pipe = Pipeline::build(None, &wanted, sh)?;
     let mut cap: Option<Capturer> = None;
     let mut full: Option<Capturer> = None; // monitor, para jogos em tela cheia exclusiva
@@ -407,13 +439,22 @@ fn video(sh: &Shared) -> Result<(), String> {
     let (mut stat_t, mut stat_n) = (Instant::now(), 0u32);
     let mut bitrate = pipe.target_bitrate;
     let mut calm = 0u32;
+    let mut checked = Instant::now();
 
     while !sh.stop.load(Relaxed) {
+        guard::drill("video");
+        // Placa reiniciada: recomeça tudo (mesmo sem ninguém assistindo).
+        if checked.elapsed() > Duration::from_secs(1) {
+            checked = Instant::now();
+            if pipe.gpu.lost() {
+                return Err(crate::lang::tr("a placa de vídeo reiniciou", "the GPU restarted").into());
+            }
+        }
         // 1. O usuário trocou alguma coisa?
         let version = sh.version.load(Relaxed);
         if version != seen {
             seen = version;
-            let new = sh.wanted.lock().unwrap().clone();
+            let new = sh.wanted.hold().clone();
             let device = new.device != pipe.device;
             if device || new.quality != pipe.quality {
                 let gpu = (!device).then(|| pipe.gpu.clone());
@@ -492,7 +533,7 @@ fn video(sh: &Shared) -> Result<(), String> {
                 stat_t = Instant::now();
                 stat_n = 0;
                 sh.hub.bytes.store(0, Relaxed);
-                let mut st = sh.status.lock().unwrap();
+                let mut st = sh.status.hold();
                 st.fps = 0.0;
                 st.mbps = 0.0;
             }
@@ -581,7 +622,7 @@ fn video(sh: &Shared) -> Result<(), String> {
         let t = stat_t.elapsed().as_secs_f32();
         if t >= 1.0 {
             {
-                let mut st = sh.status.lock().unwrap();
+                let mut st = sh.status.hold();
                 st.fps = stat_n as f32 / t;
                 st.mbps = sh.hub.bytes.swap(0, Relaxed) as f32 * 8.0 / 1e6 / t;
             }

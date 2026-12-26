@@ -1,4 +1,5 @@
 //! Servidor local: entrega o player e distribui o vídeo por WebSocket.
+use crate::guard::{self, Hold};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
@@ -104,7 +105,7 @@ impl Hub {
 
     /// Novo formato de vídeo (início ou mudança de qualidade).
     pub fn set_video(&self, config: String, init: Vec<u8>) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.hold();
         let (c, v) = (Message::text(config), tagged(1, init));
         for cl in &mut st.clients {
             let ok = cl.tx.try_send(c.clone()).is_ok() && cl.tx.try_send(v.clone()).is_ok();
@@ -131,7 +132,7 @@ impl Hub {
     }
 
     fn send(&self, msg: Message, video: Option<(bool, u64)>) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.hold();
         let before = st.clients.len();
         st.clients.retain_mut(|c| {
             if c.back.gone.load(Relaxed) {
@@ -197,7 +198,7 @@ impl Hub {
     /// Avisa todo mundo que a transmissão acabou.
     pub fn close(&self) {
         self.closed.store(true, Relaxed);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.hold();
         for c in &st.clients {
             let _ = c.tx.try_send(Message::text(r#"{"t":"end"}"#));
         }
@@ -210,7 +211,7 @@ impl Hub {
             return None;
         }
         let (tx, rx) = sync_channel(400);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.hold();
         for m in [&st.config, &st.video, &st.audio].into_iter().flatten() {
             let _ = tx.try_send(m.clone());
         }
@@ -242,31 +243,34 @@ static PORT: Mutex<Option<u16>> = Mutex::new(None);
 /// entra pelo túnel.
 pub fn start(hub: Arc<Hub>) -> std::io::Result<u16> {
     let p = port()?;
-    *CURRENT.lock().unwrap() = Some(hub);
+    *CURRENT.hold() = Some(hub);
     Ok(p)
 }
 
 /// Porta do servidor, aberta na primeira vez.
 pub fn port() -> std::io::Result<u16> {
-    let mut port = PORT.lock().unwrap();
+    let mut port = PORT.hold();
     if let Some(p) = *port {
         return Ok(p);
     }
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let p = listener.local_addr()?.port();
     *port = Some(p);
-    std::thread::spawn(move || {
+    guard::spawn("servidor", move || {
         static OPEN: AtomicUsize = AtomicUsize::new(0);
         for s in listener.incoming().flatten() {
             if OPEN.load(Relaxed) >= MAX_CONNECTIONS {
                 continue;
             }
             OPEN.fetch_add(1, Relaxed);
-            std::thread::spawn(move || {
-                let hub = CURRENT.lock().unwrap().clone();
-                let _ = serve(hub.as_deref(), s);
+            let opened = guard::spawn("espectador", move || {
+                let hub = CURRENT.hold().clone();
+                guard::catch(|| serve(hub.as_deref(), s));
                 OPEN.fetch_sub(1, Relaxed);
             });
+            if !opened {
+                OPEN.fetch_sub(1, Relaxed);
+            }
         }
     });
     Ok(p)

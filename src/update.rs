@@ -1,4 +1,5 @@
 //! Atualização pelo GitHub: vê se saiu versão nova, baixa, confere e troca o próprio .exe.
+use crate::guard::{self, Hold};
 use crate::tunnel::agent_builder;
 use crate::{lang::Msg, msg};
 use std::io::Read;
@@ -29,11 +30,11 @@ pub enum State {
 static STATE: Mutex<State> = Mutex::new(State::Current);
 
 pub fn state() -> State {
-    STATE.lock().unwrap().clone()
+    STATE.hold().clone()
 }
 
 fn set(s: State) {
-    *STATE.lock().unwrap() = s;
+    *STATE.hold() = s;
 }
 
 fn parse(v: &str) -> Option<[u32; 3]> {
@@ -54,7 +55,7 @@ fn latest(site: &str) -> Result<String, String> {
 
 /// Verifica ao abrir e de seis em seis horas. `wake` redesenha a janela.
 pub fn watch(wake: impl Fn() + Send + 'static) {
-    std::thread::spawn(move || {
+    guard::spawn("versões", move || {
         clean();
         loop {
             if let Ok(v) = latest(SITE) {
@@ -90,7 +91,7 @@ fn clean() {
 /// Baixa e troca em segundo plano; `fail` recebe o motivo se não der.
 pub fn install(version: String, wake: impl Fn() + Send + 'static, fail: impl FnOnce(Msg) + Send + 'static) {
     set(State::Downloading(version.clone(), 0.0));
-    std::thread::spawn(move || {
+    guard::spawn("atualização", move || {
         let progress = |k: f32| {
             set(State::Downloading(version.clone(), k));
             wake();

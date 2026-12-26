@@ -331,6 +331,10 @@ impl Thumbnailer {
         })
     }
 
+    pub fn lost(&self) -> bool {
+        self.gpu.lost()
+    }
+
     /// Devolve pixels RGBA no tamanho [`THUMB`].
     pub fn shot(&mut self, target: Target) -> Option<Vec<u8>> {
         let mut cap = Capturer::new(&self.gpu, target, false, 60).ok()?;

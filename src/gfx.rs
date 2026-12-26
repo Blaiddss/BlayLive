@@ -102,6 +102,11 @@ impl Gpu {
         }
     }
 
+    /// O driver reiniciou ou a placa saiu: tudo feito com ela precisa ser refeito.
+    pub fn lost(&self) -> bool {
+        unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+    }
+
     pub fn texture(
         &self,
         w: u32,
@@ -228,7 +233,8 @@ impl Scaler {
                 pInputSurface: std::mem::ManuallyDrop::new(iv),
                 ..Default::default()
             };
-            let r = vctx.VideoProcessorBlt(vp, ov.as_ref().unwrap(), 0, &[stream.clone()]);
+            // Sem `clone`: a cópia prenderia a imagem na memória da placa para sempre.
+            let r = vctx.VideoProcessorBlt(vp, ov.as_ref().unwrap(), 0, std::slice::from_ref(&stream));
             std::mem::ManuallyDrop::drop(&mut stream.pInputSurface);
             r
         }

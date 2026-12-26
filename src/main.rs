@@ -6,8 +6,10 @@ mod capture;
 mod encoder;
 mod engine;
 mod gfx;
+mod guard;
 mod lang;
 mod mp4;
+mod news;
 mod procs;
 mod server;
 mod tunnel;
@@ -18,6 +20,7 @@ use engine::{Device, Quality, Wanted};
 use std::time::Duration;
 
 fn main() {
+    guard::install();
     lang::from_windows();
     if !windows_11() {
         alert(lang::tr("O BlayLive funciona somente no Windows 11.", "BlayLive only works on Windows 11."));

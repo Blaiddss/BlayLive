@@ -2,14 +2,15 @@
 //! parado, o programa quase não usa CPU nem GPU.
 use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
+use crate::guard::{self, Hold};
 use crate::lang::{self, tr, Msg};
-use crate::{encoder, gfx, msg, update};
+use crate::{encoder, gfx, msg, news, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -169,11 +170,46 @@ pub struct App {
     /// Motivo de uma atualização que falhou.
     update_error: Arc<Mutex<Option<Msg>>>,
     toast: Option<(Instant, Msg)>,
+    /// Mostrando o que mudou nesta versão.
+    news: bool,
+    /// Última versão cujas novidades já foram vistas.
+    news_seen: String,
     copied: Option<Instant>,
     link_since: Option<Instant>,
 }
 
-pub fn run() -> eframe::Result {
+/// A transmissão no ar, guardada fora da janela: se a janela falhar, ela continua.
+static ON_AIR: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+/// Vezes que a janela abriu.
+static OPENED: AtomicU32 = AtomicU32::new(0);
+
+/// Mostra a janela até o usuário fechar. Se ela falhar (o driver de vídeo reiniciou, faltou
+/// memória), abre outra no lugar e a transmissão nem para.
+pub fn run() -> Result<(), String> {
+    let mut falls = 0;
+    let r = loop {
+        let (began, before) = (Instant::now(), OPENED.load(Relaxed));
+        let e = match guard::catch(open) {
+            Some(Ok(())) => break Ok(()),
+            Some(Err(e)) => e.to_string(),
+            None => tr("falha interna", "internal failure").to_string(),
+        };
+        guard::note(&format!("a janela parou: {e}"));
+        falls = if began.elapsed() > Duration::from_secs(60) { 1 } else { falls + 1 };
+        // Nem a primeira abriu: este PC não consegue mostrar a janela, então avisa logo.
+        if before == 0 && OPENED.load(Relaxed) == 0 || falls > 10 {
+            break Err(e);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    };
+    if let Some(s) = ON_AIR.hold().take() {
+        s.finish();
+        std::thread::sleep(Duration::from_millis(350));
+    }
+    r
+}
+
+fn open() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("BlayLive")
@@ -325,26 +361,31 @@ fn config_path() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("BlayLive/config.txt"))
 }
 
+/// Letras do programa; o que faltar nelas vem das que já acompanham o egui.
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let data = include_bytes!("../assets/Archivo.ttf");
+    for (name, weight, width) in [("body", 480.0, 100.0), ("bold", 640.0, 104.0), ("head", 740.0, 125.0)] {
+        let mut f = FontData::from_static(data);
+        f.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight), (b"wdth", width)]);
+        fonts.font_data.insert(name.into(), Arc::new(f));
+    }
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    for (family, name) in [
+        (FontFamily::Proportional, "body"),
+        (FontFamily::Name("bold".into()), "bold"),
+        (FontFamily::Name("head".into()), "head"),
+    ] {
+        let mut list = vec![name.to_string()];
+        list.extend(fallback.clone());
+        fonts.families.insert(family, list);
+    }
+    fonts
+}
+
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
-        let mut fonts = FontDefinitions::default();
-        let data = include_bytes!("../assets/Archivo.ttf");
-        for (name, weight, width) in [("body", 480.0, 100.0), ("bold", 640.0, 104.0), ("head", 740.0, 125.0)] {
-            let mut f = FontData::from_static(data);
-            f.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight), (b"wdth", width)]);
-            fonts.font_data.insert(name.into(), Arc::new(f));
-        }
-        let fallback = fonts.families[&FontFamily::Proportional].clone();
-        for (family, name) in [
-            (FontFamily::Proportional, "body"),
-            (FontFamily::Name("bold".into()), "bold"),
-            (FontFamily::Name("head".into()), "head"),
-        ] {
-            let mut list = vec![name.to_string()];
-            list.extend(fallback.clone());
-            fonts.families.insert(family, list);
-        }
-        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.set_theme(Theme::Dark);
         cc.egui_ctx.all_styles_mut(|s| {
             s.visuals.panel_fill = BG;
@@ -367,11 +408,14 @@ impl App {
         let lists = Arc::new(Mutex::new(Lists::default()));
         let active = Arc::new(AtomicBool::new(true));
         let (l, a, ctx) = (lists.clone(), active.clone(), cc.egui_ctx.clone());
-        std::thread::spawn(move || scan(&l, &a, &ctx));
+        guard::spawn("prévias", move || {
+            while guard::catch(|| scan(&l, &a, &ctx)).is_none() {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
 
         let sheen = load_sheen(&cc.egui_ctx);
         SHEEN.set([sheen[0].id(), sheen[1].id()]);
-        let v = update::VERSION;
         let mut app = Self {
             lists,
             active,
@@ -400,15 +444,33 @@ impl App {
             session: None,
             error: None,
             update_error: Default::default(),
-            toast: std::env::args()
-                .any(|a| a == update::UPDATED)
-                .then(|| (Instant::now() + Duration::from_millis(1300), msg!("Pronto! Você está na versão {v}.", "Done! You are on version {v}."))),
+            toast: None,
+            news: false,
+            news_seen: String::new(),
             copied: None,
             link_since: None,
         };
         app.load();
         LOOK.set(look(app.theme));
+        if OPENED.fetch_add(1, Relaxed) > 0 {
+            app.born = Instant::now() - Duration::from_secs(2); // sem a abertura
+            app.resume();
+        } else {
+            // Só na abertura que vem do botão de atualizar, e uma vez por versão.
+            app.news = std::env::args().any(|a| a == update::UPDATED) && app.news_seen != update::VERSION;
+        }
         app
+    }
+
+    /// Janela aberta no lugar de uma que falhou: volta para onde estava.
+    fn resume(&mut self) {
+        let Some(s) = ON_AIR.hold().clone() else { return };
+        let w = s.wanted.hold().clone();
+        self.apps = matches!(w.source.target, Target::Window(_));
+        self.source = Some(w.source);
+        self.device = Some(w.device);
+        self.session = Some(s);
+        self.toast = Some((Instant::now(), msg!("A janela falhou e abriu de novo. A transmissão não parou.", "The window failed and opened again. The stream did not stop.")));
     }
 
     fn load(&mut self) {
@@ -424,6 +486,7 @@ impl App {
                 "cursor" => self.cursor = n != 0,
                 "tema" => self.theme = (n as usize).min(THEMES.len() - 1),
                 "idioma" => lang::set(v == "en"),
+                "novidades" => self.news_seen = v.to_string(),
                 "device" => self.saved_device = Some(v.to_string()),
                 _ => {}
             }
@@ -441,8 +504,8 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\ndevice={device}\n",
-                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en")
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nnovidades={}\ndevice={device}\n",
+                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en"), self.news_seen
                 ),
             );
         }
@@ -501,20 +564,24 @@ impl App {
         self.link_since = None;
         let Some(w) = self.wanted() else { return };
         match engine::start(w, true) {
-            Ok(s) => self.session = Some(s),
+            Ok(s) => {
+                *ON_AIR.hold() = Some(s.clone());
+                self.session = Some(s);
+            }
             Err(e) => self.error = Some(e),
         }
     }
 
     fn stop(&mut self) {
         if let Some(s) = self.session.take() {
+            *ON_AIR.hold() = None;
             s.finish();
             self.toast = Some((Instant::now(), msg!("Transmissão encerrada. O próximo link será outro.", "Stream ended. The next link will be a new one.")));
         }
     }
 
     fn sync(&mut self, ctx: &Context) {
-        let mut l = self.lists.lock().unwrap();
+        let mut l = self.lists.hold();
         self.screens.clone_from(&l.screens);
         self.windows.clone_from(&l.windows);
         let shots = std::mem::take(&mut l.shots);
@@ -524,11 +591,12 @@ impl App {
         drop(l);
         if let Some(g) = gpus {
             let saved = self.saved_device.take();
-            self.device = Some(match saved.as_deref() {
+            let first = match saved.as_deref() {
                 Some("cpu") => Device::Cpu,
-                Some(n) if g.iter().any(|x| x.name == n) => Device::Gpu(g.iter().find(|x| x.name == n).unwrap().luid),
-                _ => g.first().map_or(Device::Cpu, |x| Device::Gpu(x.luid)),
-            });
+                n => g.iter().find(|x| Some(x.name.as_str()) == n).or(g.first()).map_or(Device::Cpu, |x| Device::Gpu(x.luid)),
+            };
+            // Uma janela reaberta durante a transmissão já sabe qual está em uso.
+            self.device = self.device.or(Some(first));
             self.gpus = g;
         }
         for (t, px) in shots {
@@ -562,7 +630,7 @@ impl App {
 }
 
 /// Atualiza a lista de janelas e as prévias, uma por vez, só com o BlayLive à vista.
-fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
+fn scan(lists: &Arc<Mutex<Lists>>, active: &AtomicBool, ctx: &Context) {
     unsafe {
         use windows::Win32::System::Com::*;
         use windows::Win32::System::Threading::*;
@@ -571,7 +639,7 @@ fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
     }
     let refresh = || {
         let (s, w) = (capture::screens(), capture::windows());
-        let mut l = lists.lock().unwrap();
+        let mut l = lists.hold();
         let changed = l.screens != s || l.windows != w;
         l.screens.clone_from(&s);
         l.windows.clone_from(&w);
@@ -583,12 +651,19 @@ fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
     };
     let mut targets = refresh();
     let gpus = gfx::adapters().into_iter().filter(|a| encoder::has_hardware(a.luid)).collect();
-    lists.lock().unwrap().gpus = Some(gpus);
+    lists.hold().gpus = Some(gpus);
     ctx.request_repaint();
 
     let mut thumbs = Thumbnailer::new().ok();
     let (mut turn, mut listed, mut first_round) = (0usize, Instant::now(), true);
     loop {
+        if Arc::strong_count(lists) == 1 {
+            return; // esta janela já fechou
+        }
+        guard::drill("previas");
+        if thumbs.as_ref().is_none_or(|t| t.lost()) {
+            thumbs = Thumbnailer::new().ok();
+        }
         if !active.load(Relaxed) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
@@ -598,7 +673,7 @@ fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
             targets = refresh();
         }
         let (chosen, apps) = {
-            let l = lists.lock().unwrap();
+            let l = lists.hold();
             (l.chosen, l.apps)
         };
         let show: Vec<Target> = targets
@@ -608,7 +683,7 @@ fn scan(lists: &Mutex<Lists>, active: &AtomicBool, ctx: &Context) {
             .collect();
         if let Some(t) = show.get(turn % show.len().max(1)) {
             if let Some(px) = thumbs.as_mut().and_then(|x| x.shot(*t)) {
-                let mut l = lists.lock().unwrap();
+                let mut l = lists.hold();
                 l.shots.retain(|s| s.0 != *t);
                 l.shots.push((*t, px));
                 drop(l);
@@ -954,15 +1029,9 @@ impl eframe::App for App {
         [0.0; 4]
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        if let Some(s) = self.session.take() {
-            s.finish();
-            std::thread::sleep(Duration::from_millis(350));
-        }
-    }
-
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        guard::drill("janela");
         let seen = ctx.input(|i| {
             let v = i.viewport();
             v.minimized != Some(true) && i.focused
@@ -1006,6 +1075,7 @@ impl eframe::App for App {
             self.main(ui, main);
             self.language_box(ui, full);
         }
+        self.news_box(ui, full, radius, boot > 1.25);
         window_buttons(ui, full, big);
         if !big {
             resize_edges(&ctx, full);
@@ -1146,7 +1216,7 @@ impl App {
             (Page::Device, Icon::Chip, tr("Desempenho", "Performance"), device.to_string()),
         ];
         let top = area.min.y + 84.0;
-        let idx = items.iter().position(|i| i.0 == self.page).unwrap();
+        let idx = items.iter().position(|i| i.0 == self.page).unwrap_or(0);
         let y = ui.ctx().animate_value_with_time(Id::unique("nav"), idx as f32 * 56.0, 0.18);
         let sel = Rect::from_min_size(pos2(x, top + y), vec2(area.width() - 34.0, 50.0));
         p.rect_filled(sel, 16.0, black(0.22));
@@ -1268,7 +1338,7 @@ impl App {
 
     /// Só aparece quando há versão nova no GitHub.
     fn update_button(&mut self, ui: &Ui, p: &Painter, r: Rect) {
-        if let Some(e) = self.update_error.lock().unwrap().take() {
+        if let Some(e) = self.update_error.hold().take() {
             self.toast = Some((Instant::now(), e));
         }
         let (text, done, version) = match update::state() {
@@ -1300,7 +1370,7 @@ impl App {
                 return;
             }
             let (ctx, slot) = (ui.ctx().clone(), self.update_error.clone());
-            update::install(version, move || ctx.request_repaint(), move |e| *slot.lock().unwrap() = Some(e));
+            update::install(version, move || ctx.request_repaint(), move |e| *slot.hold() = Some(e));
         }
     }
 
@@ -1715,6 +1785,51 @@ impl App {
         ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
     }
 
+    /// Janela de vidro com o que mudou, uma vez depois de cada atualização.
+    fn news_box(&mut self, ui: &Ui, full: Rect, radius: u8, ready: bool) {
+        let ctx = ui.ctx();
+        let k = ease(ctx.animate_bool_with_time(Id::unique("novidades"), self.news && ready, 0.28));
+        if k <= 0.0 {
+            return;
+        }
+        let mut p = ui.painter().clone();
+        p.multiply_opacity(k);
+        // Escurece o resto e segura os cliques (menos na faixa de mover a janela).
+        p.rect_filled(full, radius, black(0.66));
+        ui.interact(Rect::from_min_max(full.min + vec2(0.0, 50.0), full.max), Id::unique("novidades-fundo"), Sense::click_and_drag());
+
+        const PAD: f32 = 34.0;
+        let width = (full.width() - 80.0).min(560.0);
+        let lines: Vec<_> = news::NEWS.iter().map(|(pt, en)| fit(&p, tr(pt, en), body(15.5), INK, width - PAD * 2.0 - 40.0, 6)).collect();
+        let height = PAD + 66.0 + lines.iter().map(|g| g.size().y.max(24.0) + 18.0).sum::<f32>() + 12.0 + 46.0 + PAD - 6.0;
+        let r = Rect::from_center_size(full.center() + vec2(0.0, (1.0 - k) * 18.0), vec2(width, height));
+        p.rect_filled(r, 28.0, shade(20, 22).gamma_multiply(0.82));
+        glass(&p, r, 28.0, 0.0, 0.0);
+
+        let v = update::VERSION;
+        let x = r.min.x + PAD;
+        p.text(pos2(x, r.min.y + PAD + 8.0), Align2::LEFT_CENTER, tr("Novidades", "What's new"), head(24.0), INK);
+        p.text(pos2(x, r.min.y + PAD + 38.0), Align2::LEFT_CENTER, msg!("Você está na versão {v}", "You are on version {v}").text(), body(14.0), SOFT);
+        let mut y = r.min.y + PAD + 66.0;
+        for g in lines {
+            let h = g.size().y.max(24.0);
+            let ball = Rect::from_center_size(pos2(x + 13.0, y + 12.0), Vec2::splat(26.0));
+            glass(&p, ball, 13.0, 0.0, 1.0);
+            paint_icon(&p, ball.center(), Icon::Check, 12.0, Color32::WHITE);
+            p.galley(pos2(x + 40.0, y + (h - g.size().y) / 2.0), g, INK);
+            y += h + 18.0;
+        }
+        let b = Pill { text: tr("Entendi", "Got it"), icon: None, on: true, h: 46.0, font: 15.5 };
+        let at = pos2(r.max.x - PAD - pill_width(&p, &b), y + 12.0);
+        let (ok, _) = pill(ui, &p, at, "novidades-ok", b, true);
+        if self.news && (ok.clicked() || ctx.input(|i| i.key_pressed(Key::Escape))) {
+            self.news = false;
+            self.news_seen = v.into();
+            self.save();
+            ctx.request_repaint();
+        }
+    }
+
     fn toasts(&mut self, ui: &Ui, full: Rect) {
         let status = self.session.as_ref().map(|s| s.status());
         if let Some(n) = status.as_ref().and_then(|s| s.notice.clone()) {
@@ -1744,5 +1859,33 @@ impl App {
         p.galley(r.min + vec2(20.0, 12.0), g, BG);
         let wait = if !sticky && (age < 0.3 || age > life - 0.4) { 16 } else { 200 };
         ui.ctx().request_repaint_after(Duration::from_millis(wait));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// O título de uma janela pode ter qualquer letra, em qualquer escala de tela: desenhar nunca falha.
+    #[test]
+    fn desenha_qualquer_letra() {
+        let chars: Vec<char> = (0x20..0x3100u32).chain(0xac00..0xac40).chain(0xff00..0xffff).chain(0x1f300..0x1fb00).filter_map(char::from_u32).collect();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let ctx = Context::default();
+            ctx.set_fonts(fonts());
+            let input = RawInput { max_texture_side: Some(8192), ..Default::default() };
+            ctx.set_pixels_per_point(scale);
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    for font in [body(13.0), bold(14.5), head(24.0)] {
+                        for part in chars.chunks(200) {
+                            fit(ui.painter(), &part.iter().collect::<String>(), font.clone(), INK, 400.0, 1);
+                            fit(ui.painter(), &part.iter().collect::<String>(), font.clone(), INK, 300.0, 40);
+                        }
+                    }
+                });
+                out.textures_delta.clear();
+            }
+        }
     }
 }

@@ -634,7 +634,8 @@ impl Aac {
                     Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
                     Err(e) => return Err(e),
                 }
-                let b = sample.unwrap().ConvertToContiguousBuffer()?;
+                let Some(sample) = sample else { return Ok(()) };
+                let b = sample.ConvertToContiguousBuffer()?;
                 let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
                 b.Lock(&mut p, None, Some(&mut n))?;
                 out.push(std::slice::from_raw_parts(p, n as usize).to_vec());

@@ -1,6 +1,7 @@
 //! Captura de som por processo (Windows 11), sem nunca tocar no Discord.
 use crate::encoder::Aac;
 use crate::engine::Shared;
+use crate::guard::{self, Hold};
 use crate::mp4;
 use crate::procs::{self, Tap, Tree};
 use std::collections::VecDeque;
@@ -217,14 +218,14 @@ fn watch(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
     while !sh.stop.load(Relaxed) {
         if sh.hub.viewers() == 0 {
             checked = None;
-            *wanted.lock().unwrap() = None;
+            *wanted.hold() = None;
         } else {
             let version = sh.version.load(Relaxed);
             if checked.is_none_or(|(t, v)| v != version || t.elapsed() > Duration::from_secs(1)) {
                 checked = Some((Instant::now(), version));
-                let app = sh.wanted.lock().unwrap().source.app_pid();
+                let app = sh.wanted.hold().source.app_pid();
                 let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me);
-                *wanted.lock().unwrap() = Some(plan);
+                *wanted.hold() = Some(plan);
             }
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -235,8 +236,8 @@ fn watch(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
 pub fn run(sh: Arc<Shared>) {
     let wanted = Mutex::new(None);
     std::thread::scope(|s| {
-        s.spawn(|| watch(&sh, &wanted));
-        record(&sh, &wanted);
+        s.spawn(|| guard::again(&sh.stop, || watch(&sh, &wanted)));
+        guard::again(&sh.stop, || record(&sh, &wanted));
     });
 }
 
@@ -264,6 +265,7 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
     let mut pending: Vec<Vec<u8>> = Vec::new();
 
     while !sh.stop.load(Relaxed) {
+        guard::drill("som");
         let now = sh.clock.elapsed().as_micros() as u64 * RATE / 1_000_000;
         if sh.hub.viewers() == 0 {
             streams.clear();
@@ -280,7 +282,7 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
             pending.clear();
         }
 
-        if let Some(plan) = wanted.lock().unwrap().clone() {
+        if let Some(plan) = wanted.hold().clone() {
             streams.retain(|s| plan.contains(&s.tap));
             // Fonte que não abriu: tenta de novo só depois de um segundo.
             if streams.len() < plan.len() && opened.as_ref().is_none_or(|(t, p)| *p != plan || t.elapsed() > Duration::from_secs(1)) {
