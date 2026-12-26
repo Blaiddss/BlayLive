@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <link rel="icon" href="{{MARCA}}"><title>BlayLive · Ao vivo</title>
 <style>
-:root{--bg:#050505;--ink:#f4f4f5;--dim:#9a9aa2;--line:rgba(255,255,255,.1);--glass:rgba(18,18,19,.86);--live:#ff4438}
+:root{--bg:#050505;--ink:#f4f4f5;--dim:#9a9aa2;--line:rgba(255,255,255,.1);--glass:rgba(18,18,19,.86);--live:#ff4438;--loud:#ffb340}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font-family:Archivo,"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
@@ -33,12 +33,15 @@ video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain
 @media(hover:hover){.ic:hover{background:rgba(255,255,255,.13)}}
 .ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .ic svg .f{fill:currentColor;stroke:none}
-input[type=range]{appearance:none;-webkit-appearance:none;background:none;height:22px;margin:0;cursor:pointer;--p:100%}
-input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--p),rgba(255,255,255,.24) var(--p))}
-input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff var(--p),rgba(255,255,255,.24) var(--p))}
+input[type=range]{appearance:none;-webkit-appearance:none;background:none;height:22px;margin:0;cursor:pointer;touch-action:none;--p:50%;--m:50%}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff min(var(--p),var(--m)),var(--loud) min(var(--p),var(--m)) var(--p),rgba(255,255,255,.24) var(--p))}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff min(var(--p),var(--m)),var(--loud) min(var(--p),var(--m)) var(--p),rgba(255,255,255,.24) var(--p))}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff;margin-top:-5px}
 input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
-#vol{width:88px;margin-right:8px}
+#vol{flex:0 1 140px;width:140px;min-width:0}
+#vol.more{background:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55)) 50% 50%/2px 12px no-repeat}
+#pct{min-width:44px;margin-left:6px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+#pct.loud{color:var(--loud)}
 #menu{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:84px;width:min(300px,calc(100vw - 32px));max-height:calc(100vh - 110px);overflow:auto;background:rgba(14,14,15,.97);border:1px solid var(--line);border-radius:20px;padding:8px;opacity:0;transform:translateY(10px) scale(.98);transform-origin:100% 100%;transition:opacity .16s,transform .16s;visibility:hidden}
 #menu.on{opacity:1;transform:none;visibility:visible}
 #menu h4{margin:12px 10px 8px;font-size:12px;font-weight:600;color:var(--dim)}
@@ -59,7 +62,8 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
 #unmute.on{display:block}
 #stats{position:absolute;left:18px;top:62px;margin:0;padding:12px 14px;border-radius:14px;background:var(--glass);font:12px/1.6 Consolas,ui-monospace,monospace;display:none;pointer-events:none;white-space:pre}
 #stats.on{display:block}
-@media(max-width:560px){#vol{display:none}.ic{width:42px}}
+@media(max-width:560px){.ic{width:42px}}
+@media(pointer:coarse){#vol{height:44px}#vol::-webkit-slider-thumb{width:20px;height:20px;margin-top:-8px}#vol::-moz-range-thumb{width:20px;height:20px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 video,canvas{transition:opacity .3s}.covered video,.covered canvas{opacity:.18}[hidden]{display:none!important}
 .brand img{height:1.15em;width:1.15em;margin-right:.45em;vertical-align:-.2em}
@@ -79,7 +83,7 @@ video,canvas{transition:opacity .3s}.covered video,.covered canvas{opacity:.18}[
   <div class="bar bottom" id="controls">
     <div class="row">
       <button class="ic" id="mute" aria-label="Som (M)"></button>
-      <input type="range" id="vol" min="0" max="100" value="100" aria-label="Volume">
+      <input type="range" id="vol" min="0" max="200" value="100" aria-label="Volume"><span id="pct" aria-hidden="true">100%</span>
       <div class="grow"></div>
       <button class="ic" id="gear" aria-label="Configurações" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
       <button class="ic" id="pip" aria-label="Miniplayer (I)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><rect class="f" x="12" y="11.5" width="6.5" height="5" rx="1.2"/></svg></button>
@@ -112,7 +116,8 @@ const ICON={
 };
 const store={get(k,d){try{return localStorage.getItem('bl_'+k)??d}catch{return d}},set(k,x){try{localStorage.setItem('bl_'+k,x)}catch{}}};
 const opt={fit:+store.get('fit','0')};
-let vol=+store.get('vol','1'),muted=false;
+// Vai de 0 a 3 (300%). O reforço vale só para esta visita: ao abrir um link, ninguém leva um susto.
+let vol=Math.min(1,+store.get('vol','1')),muted=false;
 let ws,cfg=null,ended=false,live=false,tries=0,firstFail=0,bytes=0,shown=0,skipped=0,lastAck=0,got=null;
 
 function say(title,text='',loading=false){stage.classList.toggle('covered',!!title);$('center').classList.toggle('off',!title);$('ct').textContent=title||'';$('cp').textContent=text;$('load').style.display=loading?'flex':'none'}
@@ -128,10 +133,35 @@ function parse(b){
   return{time,key:d.getUint32(96)===0x02000000,parts:out};
 }
 
+// ---------- Volume: só de quem assiste. Acima de 100% o som é multiplicado, com um limite para não estourar.
+const PHONE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1;
+// No celular, a telinha e a reserva tocam pelo próprio <video>, que não passa de 100%.
+const top100=()=>engine===buffered&&PHONE;
+const heard=()=>Math.min(vol,top100()?1:3);
+const mixer={
+  ctx:null,gain:null,limit:null,src:null,ready:null,
+  open(){
+    if(this.ctx)return this.ready;
+    const c=this.ctx=new AudioContext({latencyHint:'interactive',sampleRate:48000});this.gain=c.createGain();this.set(true);
+    c.addEventListener('statechange',()=>{if(c.state==='running'&&engine===buffered)buffered.apply()});
+    return this.ready=(async()=>{
+      const url=URL.createObjectURL(new Blob(['('+worklet+')()'],{type:'text/javascript'}));
+      await c.audioWorklet.addModule(url);URL.revokeObjectURL(url);
+      this.limit=new AudioWorkletNode(c,'limite',{outputChannelCount:[2],channelCount:2,channelCountMode:'explicit'});
+      this.gain.connect(this.limit).connect(c.destination)})()},
+  set(now){const x=heard(),g=muted?0:x>1?x:x*x,p=this.gain.gain;if(now)p.value=g;else p.setTargetAtTime(g,this.ctx.currentTime,.015)},
+  // Passa o som do <video> por aqui. Não tem volta, e com o contexto parado o vídeo pararia junto: só com ele rodando.
+  async tap(){
+    if(this.src||ended||!window.AudioWorkletNode)return;
+    try{const r=this.open();this.ctx.resume().catch(()=>{});await r}catch(e){console.warn(e);return}
+    if(this.src||this.ctx.state!=='running')return;
+    this.src=this.ctx.createMediaElementSource(v);this.src.connect(this.gain);buffered.apply()}
+};
+
 // ---------- Direto: cada quadro aparece assim que chega. Nada é guardado.
 const direct={
   dec:null,desc:null,wait:true,soft:false,sentAt:new Map(),delay:0,
-  ctx:null,audio:null,gain:null,node:null,adec:null,level:0,
+  ctx:null,node:null,adec:null,level:0,
   init(b){ // o avcC fica dentro do cabeçalho do MP4
     const i=find(b,'avcC');this.desc=b.slice(i+4,i-4+new DataView(b.buffer,b.byteOffset).getUint32(i-4));this.open()},
   open(){
@@ -144,7 +174,7 @@ const direct={
   fail(e){console.warn(e);
     if(borrowed)return;
     if(!this.soft){this.soft=true;this.open();send('k')}
-    else if(MS){engine=buffered;cv.hidden=true;try{ws.close()}catch{}}
+    else if(MS){engine=buffered;cv.hidden=true;buffered.apply();icons();try{ws.close()}catch{}}
     else noVideo()},
   draw(f){
     const t=this.sentAt.get(f.timestamp);if(t){this.delay+=(performance.now()-t-this.delay)*.1;this.sentAt.delete(f.timestamp)}
@@ -170,15 +200,13 @@ const direct={
     const m=parse(b);m.parts.forEach((p,i)=>this.adec.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round((m.time+i*1024)/.048),data:p})))},
   async start(){
     if(this.ctx)return;
-    const c=this.ctx=new AudioContext({latencyHint:'interactive',sampleRate:48000});
+    const ready=mixer.open(),c=this.ctx=mixer.ctx;
     c.onstatechange=()=>engine===this&&unmute.classList.toggle('on',c.state!=='running'&&!muted);
-    this.gain=c.createGain();this.gain.connect(c.destination);this.apply();
-    const url=URL.createObjectURL(new Blob(['('+worklet+')()'],{type:'text/javascript'}));
-    await c.audioWorklet.addModule(url);URL.revokeObjectURL(url);
+    this.apply();await ready;
     this.node=new AudioWorkletNode(c,'som',{numberOfInputs:0,outputChannelCount:[2]});
-    this.node.port.onmessage=e=>[this.level,this.goal]=e.data;this.node.connect(this.gain);
+    this.node.port.onmessage=e=>[this.level,this.goal]=e.data;this.node.connect(mixer.gain);
     c.resume().catch(()=>{});setTimeout(()=>c.onstatechange(),300)},
-  apply(){if(this.gain)this.gain.gain.value=muted?0:vol*vol;if(!muted&&live)this.ctx?.resume().catch(()=>{})},
+  apply(){if(this.ctx)mixer.set();if(!muted&&live)this.ctx?.resume().catch(()=>{})},
   reset(){try{this.dec?.close()}catch{}this.dec=null;this.wait=true},
   stats(){return`${tr('Atraso      ','Delay       ')}${this.delay.toFixed(0)} ms ${tr('para abrir o quadro','to decode a frame')}
 ${tr('Som         ','Sound       ')}${(this.level/48).toFixed(0)} ms ${tr('de folga','buffered')}`}
@@ -203,6 +231,21 @@ function worklet(){
         this.fast=this.low>this.goal*.6;if(this.low>this.goal+960)this.cut=this.low-this.goal; // sobrou o tempo todo: é só atraso
         this.port.postMessage([this.low,this.goal]);this.low=N;
         if(this.calm>240000){this.calm=0;this.goal=Math.max(MIN,this.goal-480)}}
+      return true}
+  });
+  // Limite: olha 2,7 ms à frente e abaixa só os picos que passariam do máximo, sem estalar.
+  const D=128,TOP=.99;
+  registerProcessor('limite',class extends AudioWorkletProcessor{
+    constructor(){super();this.x=[new Float32Array(D),new Float32Array(D)];this.g=new Float64Array(D).fill(1);this.sum=D;this.i=0;this.low=1;this.left=0}
+    process([src],[out]){
+      const n=out[0].length;
+      for(let k=0;k<n;k++){
+        const i=this.i,l=src[0]?src[0][k]:0,r=src[1]?src[1][k]:l,peak=Math.max(Math.abs(l),Math.abs(r)),need=peak>TOP?TOP/peak:1;
+        if(need<=this.low){this.low=need;this.left=D}else if(this.left>0)this.left--;else this.low=Math.min(need,this.low+(1-this.low)*.0002);
+        this.sum+=this.low-this.g[i];this.g[i]=this.low;const g=Math.min(1,this.sum/D);
+        const a=(i+1)%D;this.x[0][i]=l;this.x[1][i]=r;
+        out[0][k]=Math.max(-1,Math.min(1,this.x[0][a]*g));if(out[1])out[1][k]=Math.max(-1,Math.min(1,this.x[1][a]*g));
+        this.i=a}
       return true}
   })
 }
@@ -248,7 +291,11 @@ const buffered={
     if(v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.1){v.currentTime=b.start(i)+.02;skipped++;break}
     if(lag>GAP+.7){v.currentTime=e-GAP;skipped++}
     v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(2)},
-  start(){},apply(){v.volume=vol*vol;v.muted=muted;if(!muted)$('unmute').classList.remove('on')},
+  start(){},
+  apply(){
+    const x=heard();if(x>1)mixer.tap();
+    if(mixer.src){mixer.set();v.volume=1}else v.volume=Math.min(1,x*x);
+    v.muted=muted;if(!muted)$('unmute').classList.remove('on')},
   reset(){this.dead=true},
   close(){this.ms=null;this.sb={};this.q={v:[],a:[]};this.started=false;v.pause();v.removeAttribute('src');v.load();if(this.url){URL.revokeObjectURL(this.url);this.url=null}},
   stats(){const y=v.getVideoPlaybackQuality?.();if(y){shown=y.totalVideoFrames-(this.n||0);this.n=y.totalVideoFrames}return`${tr('Atraso      ','Delay       ')}${((this.edge()-v.currentTime)*1000).toFixed(0)} ms ${tr('no player','in the player')}`}
@@ -270,10 +317,10 @@ async function toVideo(){
   if(!MS||!last.v||!last.a)return asVideo();
   borrowed=twin=true;GAP=.5;engine=buffered; // até o vídeo abrir, os dois recebem: a imagem não some
   const ready=new Promise((ok,no)=>{buffered.ready=ok;setTimeout(no,4500,new Error('telinha'))});
-  buffered.close();buffered.first=last.a;buffered.init(last.v);buffered.apply();
+  buffered.close();buffered.first=last.a;buffered.init(last.v);buffered.apply();icons();
   v.play()?.catch(()=>{});askKey();
   try{await ready}catch(e){toDirect();throw e}
-  twin=false;cv.hidden=true;direct.reset();direct.ctx?.suspend().catch(()=>{});
+  twin=false;cv.hidden=true;direct.reset();if(!mixer.src)direct.ctx?.suspend().catch(()=>{});
 }
 function toDirect(){
   if(!borrowed||ended)return;
@@ -325,7 +372,7 @@ function connect(){
     setTimeout(connect,Math.min(4000,300*2**tries++));
   };
 }
-function finish(){say(tr('A transmissão acabou','The stream has ended'),tr('Obrigado por assistir.','Thanks for watching.'));badge(tr('Encerrada','Ended'));$('people').hidden=true;$('unmute').classList.remove('on');v.pause();direct.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
+function finish(){say(tr('A transmissão acabou','The stream has ended'),tr('Obrigado por assistir.','Thanks for watching.'));badge(tr('Encerrada','Ended'));$('people').hidden=true;$('unmute').classList.remove('on');v.pause();mixer.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
 
 // Tela do celular acesa enquanto há transmissão e a página está à vista. O navegador solta o pedido
 // quando a página some, e pode recusar com a economia de bateria ligada: por isso tenta de novo.
@@ -355,11 +402,20 @@ ${tr('Modo        ','Mode        ')}${engine===direct?tr('direto','direct'):tr('
 
 // ---------- Controles
 function icons(){
-  const off=muted||!vol,p=off?0:vol*100;
-  $('mute').innerHTML=off?ICON.off:ICON.on;$('vol').value=p;$('vol').style.setProperty('--p',p+'%');
+  const off=muted||!vol,x=off?0:heard(),s=$('vol'),max=top100()?100:200,text=Math.round(x*100)+'%';
+  // Os 100% ficam no meio: metade do controle é o volume normal, a outra metade é o reforço.
+  const at=x>1?100+(x-1)*50:x*100;
+  $('mute').innerHTML=off?ICON.off:ICON.on;s.max=max;s.value=at;s.classList.toggle('more',max>100);
+  s.style.setProperty('--p',at/max*100+'%');s.style.setProperty('--m',max>100?'50%':'100%');s.setAttribute('aria-valuetext',text);
+  $('pct').textContent=text;$('pct').classList.toggle('loud',x>1);
+  s.hidden=$('pct').hidden=engine===buffered&&FIXED; // no iPhone, o <video> só obedece aos botões do aparelho
 }
+const FIXED=(()=>{v.volume=.5;const f=v.volume!==.5;v.volume=1;return f})();
 function sound(on){muted=!on;if(on){$('unmute').classList.remove('on');if(!vol)vol=.5}engine.apply();icons()}
-function volume(x){vol=Math.max(0,Math.min(1,x));store.set('vol',vol);sound(vol>0)}
+function volume(x){vol=Math.round(Math.max(0,Math.min(top100()?1:3,x))*100)/100;store.set('vol',Math.min(1,vol));sound(vol>0)}
+// Perto do meio, encaixa nos 100%.
+function slide(p){volume(Math.abs(p-100)<5?1:p>100?1+(p-100)/50:p/100)}
+const step=up=>volume(vol+(up?1:-1)*((up?vol>=1:vol>1)?.1:.05));
 // Só para navegador sem MediaSource: a telinha mostra uma cópia do desenho.
 async function asVideo(){if(engine===direct&&!v.srcObject){v.muted=true;v.srcObject=cv.captureStream();await v.play()}}
 function full(){
@@ -386,7 +442,7 @@ function marks(){document.querySelectorAll('.seg').forEach(g=>g.querySelectorAll
 document.querySelectorAll('.seg').forEach(g=>g.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=g.dataset.key;opt[k]=+b.dataset.v;store.set(k,opt[k]);marks()});
 $('fs').onclick=full;$('pip').onclick=mini;
 $('mute').onclick=()=>sound(muted||!vol);$('unmute').onclick=()=>sound(true);
-$('vol').oninput=e=>volume(e.target.value/100);
+$('vol').oninput=e=>{slide(+e.target.value);wake()};
 $('gear').onclick=()=>menu(!menuOn());
 $('statsbtn').onclick=()=>{$('statsv').textContent=$('stats').classList.toggle('on')?tr('Ligadas','On'):tr('Desligadas','Off')};
 let byTouch=false;stage.addEventListener('pointerdown',e=>byTouch=e.pointerType==='touch',true);
@@ -396,12 +452,13 @@ for(const x of[v,cv]){
 // Depois de um toque o celular também simula o movimento do mouse; se ele mostrasse os controles, o clique os esconderia.
 stage.onpointermove=e=>{if(e.pointerType!=='touch')wake()};$('controls').ontouchstart=wake;
 document.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const onRange=e.target.type==='range';
-  const f={m:$('mute').onclick,f:full,i:mini,escape:()=>menu(false),arrowup:onRange?null:()=>volume(vol+.05),arrowdown:onRange?null:()=>volume(vol-.05)}[e.key.toLowerCase()];
+  const f={m:$('mute').onclick,f:full,i:mini,escape:()=>menu(false),arrowup:()=>step(true),arrowdown:()=>step(false),arrowright:onRange?()=>step(true):null,arrowleft:onRange?()=>step(false):null}[e.key.toLowerCase()];
   if(f){e.preventDefault();f();wake()}};
 
 v.disableRemotePlayback=true;v.volume=vol;
 icons();marks();wake();say(tr('Conectando','Connecting'),'',true);
 choose().then(()=>{
+  icons();
   if(engine===direct||MS)connect();
   else{ended=true;say(tr('Atualize o navegador','Update your browser'),tr('Para assistir no iPhone é preciso iOS 17.1 ou mais novo. No Android e no computador, use o Chrome.','Watching on iPhone needs iOS 17.1 or newer. On Android and computers, use Chrome.'));badge(tr('Sem suporte','Not supported'))}
 });

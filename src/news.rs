@@ -15,6 +15,19 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 4, 8],
+        news: &[
+            (
+                "Quem assiste pode aumentar o volume até 300%, só para si. O normal continua sendo 100%.",
+                "Viewers can turn the volume up to 300%, just for themselves. The normal level is still 100%.",
+            ),
+            (
+                "No celular, o player agora também tem controle de volume.",
+                "On phones, the player now has a volume control too.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 4, 7],
         news: &[(
             "Quem pula várias versões agora vê aqui tudo o que mudou desde a que tinha.",
