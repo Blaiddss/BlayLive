@@ -4,13 +4,13 @@ use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
 use crate::guard::{self, Hold};
 use crate::lang::{self, tr, Msg};
-use crate::{encoder, gfx, msg, news, update};
+use crate::{encoder, gfx, msg, news, tray, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -136,6 +136,7 @@ enum Page {
     Source,
     Quality,
     Device,
+    Settings,
 }
 
 pub struct App {
@@ -165,6 +166,8 @@ pub struct App {
     device: Option<Device>,
     saved_device: Option<String>,
     cursor: bool,
+    /// Abre junto com o Windows.
+    at_boot: bool,
     session: Option<Arc<Shared>>,
     error: Option<Msg>,
     /// Motivo de uma atualização que falhou.
@@ -184,18 +187,46 @@ pub struct App {
 static ON_AIR: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 /// Vezes que a janela abriu.
 static OPENED: AtomicU32 = AtomicU32::new(0);
+/// A última janela falhou (e não foi fechada pela pessoa).
+static FELL: AtomicBool = AtomicBool::new(false);
+/// Fechar para valer, mesmo com a opção de ficar na setinha: a versão nova já abriu.
+static LEAVE: AtomicBool = AtomicBool::new(false);
+/// A janela aberta agora.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// Tamanho da última janela e se estava maximizada, para voltar igual da setinha.
+static SIZE: Mutex<Option<(Vec2, bool)>> = Mutex::new(None);
 
 /// Mostra a janela até o usuário fechar. Se ela falhar (o driver de vídeo reiniciou, faltou
 /// memória), abre outra no lugar e a transmissão nem para.
 pub fn run() -> Result<(), String> {
+    if tray::wake_other() {
+        return Ok(());
+    }
+    let saved = config_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let is = |k: &str, v: &str| saved.lines().any(|l| l.split_once('=') == Some((k, v)));
+    lang::set(if saved.contains("idioma=") { is("idioma", "en") } else { lang::english() });
+    tray::KEEP.store(is("setinha", "1"), Relaxed);
+    // Ligando o PC, com a opção da setinha, a janela nem aparece.
+    let mut hide = tray::KEEP.load(Relaxed) && std::env::args().any(|a| a == tray::AT_BOOT);
     let mut falls = 0;
     let r = loop {
+        if hide && !tray::wait() {
+            break Ok(());
+        }
+        hide = false;
         let (began, before) = (Instant::now(), OPENED.load(Relaxed));
         let e = match guard::catch(open) {
+            Some(Ok(())) if tray::KEEP.load(Relaxed) && !LEAVE.load(Relaxed) => {
+                // A transmissão, se houver, continua.
+                FELL.store(false, Relaxed);
+                hide = true;
+                continue;
+            }
             Some(Ok(())) => break Ok(()),
             Some(Err(e)) => e.to_string(),
             None => tr("falha interna", "internal failure").to_string(),
         };
+        FELL.store(true, Relaxed);
         guard::note(&format!("a janela parou: {e}"));
         falls = if began.elapsed() > Duration::from_secs(60) { 1 } else { falls + 1 };
         // Nem a primeira abriu: este PC não consegue mostrar a janela, então avisa logo.
@@ -212,10 +243,12 @@ pub fn run() -> Result<(), String> {
 }
 
 fn open() -> eframe::Result {
+    let (size, big) = SIZE.hold().unwrap_or((vec2(1180.0, 760.0), false));
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("BlayLive")
-            .with_inner_size([1180.0, 760.0])
+            .with_inner_size(size)
+            .with_maximized(big)
             .with_min_inner_size([860.0, 600.0])
             .with_drag_and_drop(false)
             // Sem a barra do Windows: os botões e os cantos são nossos.
@@ -406,8 +439,10 @@ impl App {
         engine::prepare();
         let updated = OPENED.load(Relaxed) == 0 && std::env::args().any(|a| a == update::UPDATED);
         let came_from = if updated { update::previous() } else { None };
-        let c = cc.egui_ctx.clone();
-        update::watch(move || c.request_repaint());
+        if OPENED.load(Relaxed) == 0 {
+            let c = cc.egui_ctx.clone();
+            update::watch(move || c.request_repaint());
+        }
 
         let lists = Arc::new(Mutex::new(Lists::default()));
         let active = Arc::new(AtomicBool::new(true));
@@ -445,6 +480,7 @@ impl App {
             device: None,
             saved_device: None,
             cursor: true,
+            at_boot: tray::at_boot(),
             session: None,
             error: None,
             update_error: Default::default(),
@@ -462,6 +498,7 @@ impl App {
         if OPENED.fetch_add(1, Relaxed) > 0 {
             app.born = Instant::now() - Duration::from_secs(2); // sem a abertura
             app.resume();
+            cc.egui_ctx.send_viewport_cmd(ViewportCommand::Focus);
         } else {
             // Só na abertura que vem do botão de atualizar (uma vez por versão) e na primeira de todas.
             app.news = updated && app.news_seen != update::VERSION;
@@ -483,6 +520,9 @@ impl App {
         self.source = Some(w.source);
         self.device = Some(w.device);
         self.session = Some(s);
+        if !FELL.load(Relaxed) {
+            return;
+        }
         self.toast = Some((Instant::now(), msg!("A janela falhou e abriu de novo. A transmissão não parou.", "The window failed and opened again. The stream did not stop.")));
     }
 
@@ -499,6 +539,8 @@ impl App {
                 "cursor" => self.cursor = n != 0,
                 "tema" => self.theme = (n as usize).min(THEMES.len() - 1),
                 "idioma" => lang::set(v == "en"),
+                "setinha" => tray::KEEP.store(n != 0, Relaxed),
+                "aparecer" => show_me(n != 0),
                 "novidades" => self.news_seen = v.to_string(),
                 "device" => self.saved_device = Some(v.to_string()),
                 _ => {}
@@ -517,8 +559,9 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nnovidades={}\ndevice={device}\n",
-                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en"), self.news_seen
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\nnovidades={}\ndevice={device}\n",
+                    self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en"),
+                    tray::KEEP.load(Relaxed) as u8, capture::SHOW_ME.load(Relaxed) as u8, self.news_seen
                 ),
             );
         }
@@ -721,14 +764,20 @@ fn dark_title_bar(cc: &eframe::CreationContext) {
         unsafe {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &color as *const _ as _, 4);
-            // O BlayLive não aparece na própria transmissão: evita o "espelho infinito" e não
-            // mostra o link para quem assiste. (--visivel desliga, para tirar prints.)
-            if !std::env::args().any(|a| a == "--visivel") {
-                use windows::Win32::UI::WindowsAndMessaging::*;
-                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            }
         }
+        WINDOW.store(hwnd.0 as isize, Relaxed);
+        show_me(capture::SHOW_ME.load(Relaxed));
     }
+}
+
+/// O BlayLive não aparece na própria transmissão: evita o "espelho infinito" e não mostra o link
+/// para quem assiste. A pessoa pode mudar isso nas configurações. (--visivel: para tirar prints.)
+fn show_me(on: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    capture::SHOW_ME.store(on, Relaxed);
+    let on = on || std::env::args().any(|a| a == "--visivel");
+    let _ = unsafe { SetWindowDisplayAffinity(HWND(WINDOW.load(Relaxed) as _), if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE }) };
 }
 
 fn copy(text: &str) -> bool {
@@ -758,6 +807,7 @@ enum Icon {
     Apps,
     Gauge,
     Chip,
+    Gear,
     Play,
     Stop,
     Copy,
@@ -793,6 +843,14 @@ fn paint_icon(p: &Painter, c: Pos2, icon: Icon, s: f32, color: Color32) {
                 line([k, 0.3], [k, 0.48]);
                 line([-0.48, k], [-0.3, k]);
                 line([0.3, k], [0.48, k]);
+            }
+        }
+        Icon::Gear => {
+            p.circle_stroke(c, 0.32 * s, st);
+            p.circle_stroke(c, 0.12 * s, st);
+            for i in 0..8 {
+                let (y, x) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                line([x * 0.34, y * 0.34], [x * 0.48, y * 0.48]);
             }
         }
         Icon::Play => {
@@ -1072,6 +1130,11 @@ impl eframe::App for App {
         self.glow.area = full;
         let big = ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true));
         let radius = if big { 0 } else { RADIUS };
+        if seen {
+            let mut last = SIZE.hold();
+            let size = if big { last.map_or(vec2(1180.0, 760.0), |l| l.0) } else { full.size() };
+            *last = Some((size, big));
+        }
         self.glow.window(&p, &mut self.glow_tex, radius, 1.0);
         let grab = ui.interact(Rect::from_min_size(full.min, vec2(full.width(), 50.0)), Id::unique("arrastar"), Sense::click_and_drag());
         if grab.double_clicked() {
@@ -1086,7 +1149,6 @@ impl eframe::App for App {
             let main = Rect::from_min_max(pos2(side.max.x, full.min.y), full.max);
             self.sidebar(ui, side);
             self.main(ui, main);
-            self.language_box(ui, full);
         }
         self.news_box(ui, full, radius, boot > 1.25);
         window_buttons(ui, full, big);
@@ -1227,6 +1289,7 @@ impl App {
             (Page::Source, Icon::Apps, tr("Tela e apps", "Screen and apps"), count),
             (Page::Quality, Icon::Gauge, tr("Qualidade", "Quality"), self.quality().height.to_string() + "p"),
             (Page::Device, Icon::Chip, tr("Desempenho", "Performance"), device.to_string()),
+            (Page::Settings, Icon::Gear, tr("Configurações", "Settings"), tr("PT", "EN").to_string()),
         ];
         let top = area.min.y + 84.0;
         let idx = items.iter().position(|i| i.0 == self.page).unwrap_or(0);
@@ -1250,7 +1313,7 @@ impl App {
         }
 
         // Temas: uma bolinha para cada cor.
-        let y = top + 3.0 * 56.0 + 26.0;
+        let y = top + 4.0 * 56.0 + 26.0;
         let mut shown = tr(THEMES[self.theme].0, THEMES[self.theme].1);
         for (i, (pt, en, tint)) in THEMES.into_iter().enumerate() {
             let name = tr(pt, en);
@@ -1312,17 +1375,13 @@ impl App {
         self.update_button(ui, &p, Rect::from_min_max(pos2(card.min.x, card.min.y - 60.0), pos2(card.max.x, card.min.y - 10.0)));
     }
 
-    /// Caixinha no canto: português ou inglês, na hora.
-    fn language_box(&mut self, ui: &Ui, full: Rect) {
-        let p = ui.painter();
+    /// Caixinha de português ou inglês, trocado na hora. `end` = meio da ponta direita.
+    fn language_box(&mut self, ui: &Ui, p: &Painter, end: Pos2) {
         let names = [("Português", false), ("English", true)];
         let wide = names.map(|(n, _)| p.layout_no_wrap(n.into(), bold(13.0), INK).size().x + 52.0);
         let size = vec2(wide[0] + wide[1] + 8.0, 40.0);
-        let area = Rect::from_min_size(full.max - vec2(24.0, 22.0) - size, size);
-        // Segura o clique que cairia no cartão de baixo.
-        ui.interact(area, Id::unique("idioma"), Sense::click());
-        // Quase opaco por trás: a lista passa por baixo.
-        p.rect_filled(area, 20.0, shade(20, 22).gamma_multiply(0.94));
+        let area = Rect::from_min_size(end - vec2(size.x, size.y / 2.0), size);
+        p.rect_filled(area, 20.0, black(0.22));
         glass(p, area, 20.0, 0.0, 0.0);
         let mut x = area.min.x + 4.0;
         for (i, (name, en)) in names.into_iter().enumerate() {
@@ -1357,6 +1416,7 @@ impl App {
         let (text, done, version) = match update::state() {
             update::State::Current => return,
             update::State::Replaced => {
+                LEAVE.store(true, Relaxed);
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 return;
             }
@@ -1418,6 +1478,7 @@ impl App {
                     Page::Source => self.sources(ui),
                     Page::Quality => self.qualities(ui),
                     Page::Device => self.devices(ui),
+                    Page::Settings => self.settings(ui),
                 })
             });
         // A lista some suavemente ao passar por baixo do destaque.
@@ -1662,7 +1723,7 @@ impl App {
                 app.pick(s.clone());
             }
         });
-        ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
+        ui.add_space(24.0);
     }
 
     /// Caixa de escolha: vidro translúcido; cheio, na cor do tema, quando marcada.
@@ -1727,7 +1788,7 @@ impl App {
             }
             self.fps_slider(ui, &p, Rect::from_min_max(pos2(r.min.x + 20.0, r.min.y + 78.0), pos2(r.max.x - 20.0, r.max.y - 18.0)));
         }
-        ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
+        ui.add_space(24.0);
     }
 
     fn fps_slider(&mut self, ui: &mut Ui, p: &Painter, r: Rect) {
@@ -1783,21 +1844,81 @@ impl App {
                 app.apply();
             }
         });
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
-        let t = touch(ui, r, "cursor", tr("Mostrar o cursor do mouse", "Show the mouse cursor"), self.cursor);
-        let p = ui.painter();
-        glass(p, r, 20.0, t.hover, 0.0);
-        focus_ring(p, &t, r, 20.0);
-        p.text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, tr("Mostrar o cursor do mouse", "Show the mouse cursor"), bold(14.5), INK);
-        let k = ease(ui.ctx().animate_bool_with_time(Id::unique("cursor-on"), self.cursor, 0.18));
-        let sw = Rect::from_center_size(pos2(r.max.x - 44.0, r.center().y), vec2(46.0, 26.0));
-        glass(p, sw, 13.0, 0.0, k);
-        p.circle_filled(pos2(sw.min.x + 13.0 + 20.0 * k, sw.center().y), 9.5, INK);
-        if t.r.clicked() {
+        let p = ui.painter().clone();
+        if Self::switch(ui, &p, 0.0, "cursor", self.cursor, tr("Mostrar o cursor do mouse", "Show the mouse cursor"), "") {
             self.cursor = !self.cursor;
             self.apply();
         }
-        ui.add_space(72.0); // a caixa de idioma fica por cima do fim da lista
+        ui.add_space(24.0);
+    }
+
+    /// Linha de vidro com um texto e, se houver, uma explicação curta embaixo.
+    fn row(p: &Painter, r: Rect, hover: f32, title: &str, note: &str) {
+        glass(p, r, 20.0, hover, 0.0);
+        let (x, y) = (r.min.x + 20.0, r.center().y);
+        let up = if note.is_empty() { 0.0 } else { 10.0 };
+        p.text(pos2(x, y - up), Align2::LEFT_CENTER, title, bold(14.5), INK);
+        label(p, pos2(x, y + 10.0), Align2::LEFT_CENTER, note, body(12.5), SOFT, r.width() - 110.0);
+    }
+
+    /// Linha com um botão de ligar e desligar. Devolve se foi clicada.
+    fn switch(ui: &mut Ui, p: &Painter, dy: f32, id: &str, on: bool, title: &str, note: &str) -> bool {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
+        let r = r.translate(vec2(0.0, dy));
+        let t = touch(ui, r, id, title, on);
+        Self::row(p, r, t.hover, title, note);
+        focus_ring(p, &t, r, 20.0);
+        let k = ease(ui.ctx().animate_bool_with_time(Id::unique((id, "ligado")), on, 0.18));
+        let sw = Rect::from_center_size(pos2(r.max.x - 44.0, r.center().y), vec2(46.0, 26.0));
+        glass(p, sw, 13.0, 0.0, k);
+        p.circle_filled(pos2(sw.min.x + 13.0 + 20.0 * k, sw.center().y), 9.5, INK);
+        // Quem dá um clique duplo quer ligar, e não ligar e desligar em seguida.
+        t.r.clicked() && !t.r.double_clicked() && !t.r.triple_clicked()
+    }
+
+    fn settings(&mut self, ui: &mut Ui) {
+        self.heading(ui, tr("Configurações", "Settings"), "");
+        let cascade = |app: &Self, ui: &Ui, i: usize| {
+            let (a, dy) = app.enter(i);
+            let mut p = ui.painter().clone();
+            p.multiply_opacity(a);
+            (p, dy)
+        };
+        let (p, dy) = cascade(self, ui, 1);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 64.0), Sense::hover());
+        let r = r.translate(vec2(0.0, dy));
+        Self::row(&p, r, 0.0, tr("Idioma", "Language"), "");
+        self.language_box(ui, &p, pos2(r.max.x - 12.0, r.center().y));
+
+        ui.add_space(10.0);
+        let (p, dy) = cascade(self, ui, 2);
+        let note = tr("Abre sozinho quando você liga o PC", "Opens by itself when you turn on the PC");
+        if Self::switch(ui, &p, dy, "inicio", self.at_boot, tr("Iniciar com o computador", "Start with the computer"), note) {
+            if tray::set_at_boot(!self.at_boot) {
+                self.at_boot = !self.at_boot;
+            } else {
+                self.toast = Some((Instant::now(), msg!("O Windows não deixou mudar essa opção.", "Windows did not allow this change.")));
+            }
+        }
+
+        ui.add_space(10.0);
+        let (p, dy) = cascade(self, ui, 3);
+        let keep = tray::KEEP.load(Relaxed);
+        let note = tr("Fica na setinha da barra de tarefas. Botão direito no ícone para encerrar", "Stays in the taskbar arrow. Right-click the icon to quit");
+        if Self::switch(ui, &p, dy, "setinha", keep, tr("Continuar aberto ao fechar", "Keep running when closed"), note) {
+            tray::KEEP.store(!keep, Relaxed);
+            self.save();
+        }
+
+        ui.add_space(10.0);
+        let (p, dy) = cascade(self, ui, 4);
+        let shown = capture::SHOW_ME.load(Relaxed);
+        let note = tr("Dá para transmitir o próprio programa, e ele aparece na tela inteira", "Lets you stream the app itself, and it shows up on the entire screen");
+        if Self::switch(ui, &p, dy, "aparecer", shown, tr("Mostrar o BlayLive em Tela e apps", "Show BlayLive in Screen and apps"), note) {
+            show_me(!shown);
+            self.save();
+        }
+        ui.add_space(24.0);
     }
 
     /// Janela de vidro com o que mudou, uma vez depois de cada atualização.

@@ -18,7 +18,7 @@
 2. Choose **Entire screen** or **App / game**.
 3. Click **Go live**, copy the link and send it to whoever will watch.
 
-The app is available in English and Portuguese. Switch in the bottom right corner, with no restart.
+The app is available in English and Portuguese. Switch in the Settings tab, with no restart.
 
 ## The blue Windows warning
 
@@ -65,6 +65,7 @@ As with any internet access, these services receive your IP address. See the pri
 - **One app or the whole screen.** In app mode, only that app's sound is sent. In full screen mode, the PC's sound is sent.
 - **The Discord app is never in the sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser.
 - **Windows 10 and 11:** it works the same on both. On Windows 10, you need version 2004 or newer.
+- **Your way:** starts with the computer and keeps running in the taskbar arrow when closed, if you want.
 - **English or Portuguese,** switched on the spot.
 - **Five themes:** Black, Red, Dark blue, Purple and Forest green.
 - **Easy updates:** when a new version is out, a button downloads it and replaces the app.
@@ -79,6 +80,21 @@ As with any internet access, these services receive your IP address. See the pri
 
 4K at 120 fps depends on the GPU: an integrated AMD Radeon (Ryzen 5 5500U) reached 65 fps.
 
+## Themes
+
+Black is the one in the picture at the top. Switch any time with the dots in the sidebar.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/tema-vermelho.jpg" alt="Theme: Red"><br><b>Red</b></td>
+    <td align="center"><img src="docs/tema-azul.jpg" alt="Theme: Dark blue"><br><b>Dark blue</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/tema-roxo.jpg" alt="Theme: Purple"><br><b>Purple</b></td>
+    <td align="center"><img src="docs/tema-verde.jpg" alt="Theme: Forest green"><br><b>Forest green</b></td>
+  </tr>
+</table>
+
 ## How it works
 
 | Part | File | What it does |
@@ -89,7 +105,7 @@ As with any internet access, these services receive your IP address. See the pri
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |
 | Updates | `src/update.rs` | Checks GitHub for a new version, downloads it, verifies the SHA-256 and replaces the `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (bundled) + our own link shortener (`servidor/`) |
-| Interface | `src/ui.rs`, `src/lang.rs` | egui, in English and Portuguese |
+| Interface | `src/ui.rs`, `src/tray.rs`, `src/lang.rs` | egui, in English and Portuguese |
 
 The link opens together with the app (about 10 seconds) and is tested over the internet before it is shown. It looks like this: `live.blay.workers.dev/29KG9F` (our own shortener, see `servidor/LEIA-ME.md`, in Portuguese). If the shortener fails, you get the full one: `words.trycloudflare.com/29KG9F`.
 

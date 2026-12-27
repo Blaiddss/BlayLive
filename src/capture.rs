@@ -101,6 +101,9 @@ pub fn screens() -> Vec<Source> {
         .collect()
 }
 
+/// O próprio BlayLive também pode ser transmitido.
+pub static SHOW_ME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn windows() -> Vec<Source> {
     unsafe extern "system" fn each(h: HWND, p: LPARAM) -> BOOL {
         (*(p.0 as *mut Vec<HWND>)).push(h);
@@ -111,6 +114,7 @@ pub fn windows() -> Vec<Source> {
         let _ = EnumWindows(Some(each), LPARAM(&mut handles as *mut _ as isize));
     }
     let me = std::process::id();
+    let show_me = SHOW_ME.load(std::sync::atomic::Ordering::Relaxed);
     handles
         .into_iter()
         .filter_map(|h| unsafe {
@@ -148,7 +152,7 @@ pub fn windows() -> Vec<Source> {
                 return None;
             }
             let pid = window_pid(h);
-            if pid == me || pid == 0 {
+            if pid == me && !show_me || pid == 0 {
                 return None;
             }
             let detail = exe_name(pid);

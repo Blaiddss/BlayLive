@@ -18,7 +18,7 @@
 2. Escolha **Tela inteira** ou **Aplicativo / jogo**.
 3. Clique em **Transmitir**, copie o link e mande para quem vai assistir.
 
-O programa está em português e inglês. Troque no canto inferior direito, sem reiniciar.
+O programa está em português e inglês. Troque na aba Configurações, sem reiniciar.
 
 ## O aviso azul do Windows
 
@@ -67,6 +67,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
 - **O programa Discord nunca vai no som.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador.
 - **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
+- **Do seu jeito:** inicia com o computador e continua na setinha da barra de tarefas ao fechar, se você quiser.
 - **Português ou inglês,** trocado na hora.
 - **Cinco temas:** Preto, Vermelho, Azul escuro, Roxo e Verde Floresta.
 - **Atualiza sozinho:** quando sai versão nova, aparece um botão que baixa e troca o programa.
@@ -81,6 +82,21 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 
 O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) chegou a 65 fps.
 
+## Temas
+
+O Preto é o da imagem lá em cima. Troque quando quiser, nas bolinhas da barra lateral.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/tema-vermelho.jpg" alt="Tema Vermelho"><br><b>Vermelho</b></td>
+    <td align="center"><img src="docs/tema-azul.jpg" alt="Tema Azul escuro"><br><b>Azul escuro</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/tema-roxo.jpg" alt="Tema Roxo"><br><b>Roxo</b></td>
+    <td align="center"><img src="docs/tema-verde.jpg" alt="Tema Verde Floresta"><br><b>Verde Floresta</b></td>
+  </tr>
+</table>
+
 ## Como funciona
 
 | Parte | Arquivo | O que faz |
@@ -91,7 +107,7 @@ O 4K a 120 fps depende da placa: em uma AMD Radeon integrada (Ryzen 5 5500U) che
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |
 | Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
-| Interface | `src/ui.rs`, `src/lang.rs` | egui, em português e inglês |
+| Interface | `src/ui.rs`, `src/tray.rs`, `src/lang.rs` | egui, em português e inglês |
 
 O link abre junto com o programa (uns 10 segundos) e é testado pela internet antes de aparecer. Ele fica assim: `live.blay.workers.dev/29KG9F` (encurtador próprio, veja `servidor/LEIA-ME.md`). Se o encurtador falhar, aparece o completo: `palavras.trycloudflare.com/29KG9F`.
 

@@ -12,6 +12,7 @@ mod mp4;
 mod news;
 mod procs;
 mod server;
+mod tray;
 mod tunnel;
 mod ui;
 mod update;

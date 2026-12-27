@@ -15,6 +15,23 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 7, 0],
+        news: &[
+            (
+                "Nova aba Configurações, logo abaixo de Desempenho. A troca de idioma agora fica nela.",
+                "New Settings tab, right below Performance. The language switch now lives there.",
+            ),
+            (
+                "O BlayLive pode iniciar com o computador e continuar aberto na setinha da barra de tarefas ao fechar.",
+                "BlayLive can start with the computer and keep running in the taskbar arrow when closed.",
+            ),
+            (
+                "Dá para mostrar o próprio BlayLive em Tela e apps, para transmitir ele também.",
+                "You can show BlayLive itself in Screen and apps, to stream it too.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 6, 1],
         news: &[(
             "Transmitir de uma tela com HDR não deixa mais a imagem estourada: as cores são convertidas para o normal.",
