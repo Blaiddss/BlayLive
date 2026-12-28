@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="clipar">Clipar</string>
+    <color name="fundo">#050505</color>
+    <style name="Blay" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fundo</item>
+        <item name="android:colorPrimaryDark">@color/fundo</item>
+        <item name="android:colorAccent">#f4f4f5</item>
+    </style>
+</resources>

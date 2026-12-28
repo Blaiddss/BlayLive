@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar o BlayLive.exe</b></a> · Windows 10 e 11 · 27 MB · grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.8.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -25,6 +25,22 @@ Na aba **Clipar**, clique em **Ligar clipes** e aperte **F8** quando acontecer a
 ![Aba Clipar do BlayLive](docs/clipar.png)
 
 O programa está em português e inglês. Troque na aba Configurações, sem reiniciar.
+
+<a id="android"></a>
+
+## No celular (Android)
+
+1. Baixe o `BlayLive.apk` e toque nele. O Android pede para permitir **instalar apps desconhecidos**, porque ele não vem da loja.
+2. Toque em **Transmitir** para gerar o link, ou em **Ligar clipes**.
+3. Para salvar um clipe dentro do jogo, use o aviso do BlayLive, o botão Clipar das configurações rápidas ou o botão flutuante.
+
+O link, os clipes, a qualidade, os cinco temas e os dois idiomas são como no PC. O que muda no celular:
+
+- **Som do Discord:** nunca vai na transmissão, como no PC. Nos clipes, a voz das ligações também não entra, porque o Android não deixa nenhum aplicativo gravar.
+- **Só um aplicativo:** precisa do Android 14 ou mais novo. Antes disso, vai a tela inteira.
+- **Qualidade:** até 1440p, sem passar do tamanho da tela do celular.
+- **Girar o celular** recomeça a contagem do clipe.
+- **Versão nova:** o aplicativo não avisa. Baixe por aqui e instale por cima.
 
 ## O aviso azul do Windows
 
@@ -46,13 +62,13 @@ Baixe sempre por esta página.
 - Só o que você escolhe é transmitido, e só enquanto a transmissão está no ar. O vídeo passa pela rede da Cloudflare até quem abriu o link.
 - Os clipes ficam só no seu PC. Com eles ligados, os últimos segundos ficam na memória (os clipes longos usam também arquivos temporários) e vão sendo apagados. Só vira vídeo quando você aperta o atalho.
 - O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
-- Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`.
+- Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`. No Android, desinstale como qualquer aplicativo.
 
 Com quem o programa fala pela internet:
 
 | Quando | Com quem | O que vai |
 |---|---|---|
-| Ao abrir e a cada 6 horas | GitHub | Uma consulta para saber se há versão nova. O download só começa se você clicar em atualizar |
+| Ao abrir e a cada 6 horas (só no PC) | GitHub | Uma consulta para saber se há versão nova. O download só começa se você clicar em atualizar |
 | Ao abrir | Cloudflare | O pedido de um endereço para o link e o teste para ver se ele responde |
 | Ao criar o link curto | Encurtador do BlayLive, hospedado na Cloudflare | O código e o endereço da transmissão |
 | Durante a transmissão | Quem abrir o link, pela rede da Cloudflare | A imagem e o som que você escolheu |
@@ -66,7 +82,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 **Situação:** o BlayLive ainda **não** é assinado digitalmente. Enviamos o pedido de assinatura gratuita para projetos de código aberto à [SignPath Foundation](https://signpath.org), que ainda não foi aprovado. Se for, o certificado será emitido em nome da SignPath Foundation.
 
 - **Quem envia, revisa e aprova o código:** [Blaiddss](https://github.com/Blaiddss)
-- **Compilação:** cada versão é compilada pelo [GitHub Actions](.github/workflows/release.yml) a partir do código desta página.
+- **Compilação:** cada versão para PC é compilada pelo [GitHub Actions](.github/workflows/release.yml) a partir do código desta página. O APK do Android é compilado e assinado por Blaiddss, com o mesmo código (`android/`).
 - **Política de privacidade:** [Privacidade e remoção](#privacidade-e-remoção)
 
 ## O que ele faz
@@ -117,6 +133,7 @@ O Preto é o da imagem lá em cima. Troque quando quiser, nas bolinhas da barra 
 | Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
 | Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, em português e inglês |
+| Android | `android/` | O mesmo servidor, MP4 e fita de clipes em Rust; tela, som e codificador do Android em Java |
 
 O link abre junto com o programa (uns 10 segundos) e é testado pela internet antes de aparecer. Ele fica assim: `live.blay.workers.dev/29KG9F` (encurtador próprio, veja `servidor/LEIA-ME.md`). Se o encurtador falhar, aparece o completo: `palavras.trycloudflare.com/29KG9F`.
 
@@ -133,6 +150,8 @@ Se for distribuir a sua própria versão, use o seu encurtador: troque o endere�
 .\build.ps1 test       # testes
 .\build.ps1 test '--' --ignored --test-threads=1   # testes com som e internet de verdade
 ```
+
+Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 
 `tools/dlltool` substitui o `dlltool` que vem no Rust "gnu", que depende de um assembler não incluído.
 

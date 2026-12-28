@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>BlayLive</title>
+<style>
+@font-face{font-family:Archivo;src:url(Archivo.ttf);font-weight:100 900;font-stretch:62% 125%}
+:root{--ink:#f4f4f5;--soft:#d2d2d8;--dim:#a2a2ab;--a:#d6d9e2;--b:#4b4d57;--c2:#666974;--cima:0px;--baixo:0px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:#050505}
+html,body{margin:0;height:100%;color:var(--ink);overflow:hidden;user-select:none;-webkit-user-select:none}
+body{font:400 15.5px/1.45 Archivo,sans-serif}
+#luz{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;text-align:inherit}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+h1,h2{font-weight:740;font-stretch:125%;letter-spacing:-.02em;line-height:1.12;margin:0}
+h1{font-size:27px}h2{font-size:20px;margin:28px 2px 2px}
+h2+p{margin:0 2px 12px;color:var(--dim);font-size:14px}
+header{display:flex;align-items:center;gap:10px;padding:calc(var(--cima) + 14px) 20px 10px;font-weight:740;font-stretch:125%;font-size:19px}
+header svg{width:25px;height:25px}
+main{position:absolute;inset:0;display:flex;flex-direction:column}
+.pag{flex:1;overflow-y:auto;padding:4px 16px 26px;display:none}
+.pag.on{display:block;animation:entra .28s cubic-bezier(.2,.8,.3,1)}
+@keyframes entra{from{opacity:0;transform:translateY(14px)}}
+.v{border:1px solid rgba(255,255,255,.14);border-top-color:rgba(255,255,255,.25);background:linear-gradient(165deg,rgba(255,255,255,.09),rgba(255,255,255,.025) 48%,rgba(255,255,255,.04)),rgba(0,0,0,.3);border-radius:24px}
+.hero{padding:18px;min-height:210px;display:flex;flex-direction:column}
+.tags{display:flex;justify-content:space-between;gap:8px;margin-bottom:auto;padding-bottom:26px}
+.tag{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 13px;border-radius:17px;font-weight:640;font-size:14px;white-space:nowrap}
+.p{width:9px;height:9px;border-radius:50%;background:#ff4a3d;flex:none}.p.c{background:#ffb43c}.p.g{background:#8d8d96}
+.hero p{margin:7px 0 0;color:var(--soft)}
+.linha{display:flex;gap:10px;margin-top:17px}
+.bt{flex:1;min-height:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:660;font-size:16.5px;transition:transform .12s;text-align:center;padding:0 12px;white-space:nowrap}
+.bt:active,.op:active,.card:active{transform:scale(.97)}
+.bt svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.go{border-color:rgba(255,255,255,.2);border-top-color:rgba(255,255,255,.36);background:linear-gradient(160deg,rgba(255,255,255,.09),transparent 42%),linear-gradient(100deg,var(--b),var(--c2))}
+.stop{background:linear-gradient(160deg,rgba(255,255,255,.12),transparent 50%),#e2362c;border-color:rgba(255,156,148,.5)}
+.link{margin-top:15px;padding:13px 16px;border-radius:18px;font-weight:640;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text;-webkit-user-select:text}
+.box{padding:15px 16px;margin-top:10px;border-radius:22px}
+.box>b,.tx b{display:block;font-weight:640;font-size:16px}
+.box small,.tx small{display:block;color:var(--dim);font-size:13.5px;margin-top:2px}
+.ops{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.op{min-height:44px;padding:0 16px;border-radius:22px;font-weight:620;font-size:15px;transition:transform .12s;flex:1 0 auto;text-align:center}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{padding:14px 16px;border-radius:22px;transition:transform .12s}
+.card h3{margin:0 0 14px;font-size:23px;font-weight:740;font-stretch:125%;letter-spacing:-.02em}
+.card b{display:block;font-weight:640}.card small{color:var(--soft);font-size:13px}
+.sw{display:flex;align-items:center;gap:14px;width:100%}
+.tx{flex:1}
+.sw i{width:52px;height:30px;border-radius:15px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.4);position:relative;flex:none;transition:background .2s}
+.sw i::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw[aria-checked=true] i{background:linear-gradient(100deg,var(--b),var(--c2))}.sw[aria-checked=true] i::after{transform:translateX(22px)}
+input[type=range]{width:100%;height:44px;margin:4px 0 0;accent-color:var(--c2);background:none}
+.val{float:right;font-weight:640}
+nav{display:flex;gap:4px;margin:0 12px calc(var(--baixo) + 10px);padding:6px;border-radius:30px;background:rgba(12,12,13,.86)}
+nav button{flex:1;min-height:56px;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12.5px;font-weight:620;color:var(--soft);position:relative;border:1px solid transparent}
+nav svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+nav .on{color:#fff}
+nav .p{position:absolute;top:8px;right:calc(50% - 23px);display:none}nav .lig .p{display:block}
+#msg{position:fixed;left:16px;right:16px;bottom:calc(var(--baixo) + 92px);padding:14px 18px;border-radius:20px;background:#17171a;border:1px solid rgba(255,255,255,.2);opacity:0;transform:translateY(16px);transition:.25s;pointer-events:none;font-weight:560;display:flex;gap:12px;align-items:center}
+#msg.on{opacity:1;transform:none}
+.erro{color:#ff9c94!important}
+.temas{display:flex;justify-content:space-between;margin-top:12px}
+.temas button{width:48px;height:48px;border-radius:50%;display:grid;place-content:center}
+.temas i{width:36px;height:36px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:linear-gradient(155deg,rgba(255,255,255,.2),transparent 55%),var(--c);outline:2.5px solid transparent;outline-offset:3px}
+.temas [aria-pressed=true] i{outline-color:#fff}
+.pe{text-align:center;color:var(--dim);font-size:13px;margin:22px 0 0}
+[hidden]{display:none!important}
+@media(orientation:landscape){.pag{padding-inline:max(16px,calc(50vw - 330px))}nav{width:min(560px,calc(100% - 24px));margin-inline:auto}nav button{min-height:46px}}
+</style>
+</head>
+<body>
+<canvas id="luz" width="30" height="44" aria-hidden="true"></canvas>
+<main>
+  <header><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M42 48H60C88 48 88 86 60 86H20V14H54C76 14 80 34 66 43" fill="none" stroke="#f4f4f5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg>BlayLive</header>
+  <section class="pag on" id="live"></section>
+  <section class="pag" id="clipar"></section>
+  <section class="pag" id="ajustes"></section>
+  <nav class="v" id="nav"></nav>
+</main>
+<div id="msg" role="status"></div>
+<script>
+const $=i=>document.getElementById(i),A=window.Android;
+let e={},onde='live',texto={};
+const T=(p,n)=>e.ingles?n:p;
+const I={live:'<circle cx="12" cy="12" r="2.6"/><path d="M7.2 16.8a6.8 6.8 0 0 1 0-9.6M16.8 7.2a6.8 6.8 0 0 1 0 9.6M4.2 19.8a11 11 0 0 1 0-15.6M19.8 4.2a11 11 0 0 1 0 15.6"/>',
+clip:'<circle cx="6.8" cy="17.8" r="3.2"/><circle cx="17.2" cy="17.8" r="3.2"/><path d="M8.6 15.1L16.6 2.8M15.4 15.1L7.4 2.8"/>',
+aj:'<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+play:'<path d="M8 5l11 7-11 7z"/>',copy:'<path d="M15 9V4H4v11h5"/><circle cx="15" cy="15" r="6"/>',send:'<path d="M12 15V3M7 8l5-5 5 5M5 14v6h14v-6"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor"/>'};
+const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+I[n]+'</svg>';
+const seg=s=>s<60?s+T(' segundos',' seconds'):s%60?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):s/60+(s==60?T(' minuto',' minute'):T(' minutos',' minutes'));
+const rel=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const LADOS=[720,1080,1440];
+function bits(clip,lado,fps){const l=Math.min(lado,e.lado||lado),c=l*(e.comprido||1920)/(e.lado||1080);let b=Math.max(1e6,Math.min(45e6,8e6*Math.pow(l*c/2073600,.8)*Math.pow(fps/60,.65)));return clip?b*1.5:b}
+const peso=(clip,l,f)=>clip?T('Uns ','About ')+Math.round((bits(1,l,f)+192e3)*e.segundos/8e6)+T(' MB por clipe',' MB per clip'):T('Usa ','Uses ')+Math.round(bits(0,l,f)/1e6)+T(' Mbps de upload',' Mbps upload');
+function guarda(k,v){A.guardar(k,v);ler(true)}
+const faz=o=>{A.fazer(o);setTimeout(ler,120)};
+const op=(k,v,t)=>`<button class="op v ${e[k]==v?'go':''}" aria-pressed="${e[k]==v}" data-g="${k}" data-v="${v}">${t}</button>`;
+const sw=(k,t,n)=>`<button class="box v sw" role="switch" aria-checked="${!!e[k]}" data-g="${k}" data-v="${e[k]?0:1}"><span class="tx"><b>${t}</b><small>${n}</small></span><i></i></button>`;
+function quality(s){const c=s=='clipe',k=s+'_preset',q=[[720,30],[1080,60],[1440,60]],m=[LADOS[e[s+'_res']],e[s+'_fps']];
+  let h='<div class="cards">'+[...q,m].map((x,i)=>`<button class="card v ${e[k]==i?'go':''}" aria-pressed="${e[k]==i}" data-g="${k}" data-v="${i}"><h3>${i<3?x[0]+'p':'Custom'}</h3><b>${i<3?'':x[0]+'p · '}${x[1]} fps</b><small>${peso(c,...x)}</small></button>`).join('')+'</div>';
+  if(e[k]==3)h+=`<div class="box v"><b>${T('Resolução','Resolution')}</b><div class="ops">${LADOS.map((l,i)=>op(s+'_res',i,l+'p')).join('')}</div><b style="margin-top:16px">${T('Quadros por segundo','Frames per second')}<span class="val">${m[1]}</span></b><input type="range" min="15" max="120" step="5" value="${m[1]}" data-r="${s}_fps" aria-label="fps"></div>`;
+  return h}
+const origem=()=>e.android>=34?`<div class="box v"><b>${T('O que mostrar','What to show')}</b><small>${e.capturando?T('Vale na próxima vez que você ligar','Applies the next time you start'):T('Vale para a transmissão e para os clipes','Applies to the stream and the clips')}</small><div class="ops">${op('app',0,T('Tela inteira','Entire screen'))}${op('app',1,T('Um aplicativo','One app'))}</div></div>`:'';
+function vLive(){
+  const a=e.live,tags=`<div class="tags"><span class="tag v"><i class="p"></i>${T('Transmissão','Stream')}</span>${a?`<span class="tag v" id="gente"></span>`:''}</div>`;
+  let h='<div class="hero v">'+tags;
+  if(!a)h+=`<h1>${T('Sua tela ao vivo, em um link curto','Your screen, live, in one short link')}</h1><p class="${e.erro?'erro':''}">${e.erro||T('Quem assiste só abre o link, no computador ou no celular.','Viewers just open the link, on a computer or phone.')}</p><div class="linha"><button class="bt v go" data-f="live">${svg('play')}${T('Transmitir','Go live')}</button></div>`;
+  else h+=`<h1>${e.link?T('No ar','Live')+' · <span id="tempo"></span>':e.erro?T('Sem link','No link'):e.passo+'…'}</h1>`+(e.link?`<div class="link v">${e.link.replace('https://','')}</div><div class="linha"><button class="bt v go" data-f="copiar">${svg('copy')}${T('Copiar','Copy')}</button><button class="bt v" data-f="mandar">${svg('send')}${T('Enviar','Share')}</button></div>`:`<p class="${e.erro?'erro':''}">${e.erro||T('O link aparece em alguns segundos.','The link shows up in a few seconds.')}</p>`)+`<div class="linha"><button class="bt v stop" data-f="pararLive">${svg('stop')}${T('Parar transmissão','Stop stream')}</button></div>`;
+  return h+'</div>'+`<h2>${T('Qualidade da transmissão','Stream quality')}</h2><p>${T('Pode mudar no meio dela','You can change it while live')}</p>`+quality('live')+`<h2>${T('Tela e som','Screen and sound')}</h2><p>${T('O Discord nunca vai na transmissão','Discord never goes in the stream')}</p>`+origem()+`<div class="box v"><b>${T('Som do celular','Phone sound')}</b><small>${T('Vai o som dos jogos, vídeos e músicas. O Android não libera o som de ligações nem o de aplicativos que bloqueiam a gravação.','Games, videos and music are included. Android does not allow the sound of calls or of apps that block recording.')}</small></div>`}
+function vClip(){
+  const a=e.clipe,tags=`<div class="tags"><span class="tag v"><i class="p c"></i>${T('Clipes','Clips')}</span><span class="tag v"><i class="p ${a?'c':'g'}"></i>${a?T('Pronto para clipar','Ready to clip'):T('Desligado','Off')}</span></div>`;
+  let h='<div class="hero v">'+tags;
+  if(!a)h+=`<h1>${T('Salve o que acabou de acontecer','Save what just happened')}</h1><p class="${e.erro?'erro':''}">${e.erro||T('Ligue os clipes e toque em Clipar: os últimos ','Turn clips on and tap Clip: the last ')+seg(e.segundos)+T(' viram um vídeo no seu celular.',' become a video on your phone.')}</p><div class="linha"><button class="bt v go" data-f="clipe">${svg('clip')}${T('Ligar clipes','Turn clips on')}</button></div>`;
+  else h+=`<h1>${T('Gravando os últimos ','Keeping the last ')+seg(e.segundos)}</h1><p id="tem"></p><div class="linha"><button class="bt v go" style="flex:1.5" data-f="salvar">${svg('clip')}${T('Clipar agora','Clip now')}</button><button class="bt v" data-f="pararClipe">${T('Desligar','Turn off')}</button></div>`+(e.temClipe?`<div class="linha"><button class="bt v" data-f="ver">${svg('play')}${T('Ver o último clipe','Watch the last clip')}</button></div>`:'');
+  h+='</div>'+`<h2>${T('Clipar','Clip')}</h2><p>${T('Fica só no seu celular e não muda nada na transmissão','Stays on your phone and changes nothing in the stream')}</p>`+origem();
+  h+=`<div class="box v"><b>${T('Duração','Length')}</b><div class="ops">${[30,60,300].map((s,i)=>op('clipe_tempo',i,s<60?'30 s':s/60+' min')).join('')}${op('clipe_tempo',3,'Custom')}</div>${e.clipe_tempo==3?`<b style="margin-top:16px">${T('Tempo','Time')}<span class="val">${rel(e.clipe_segundos)}</span></b><input type="range" min="5" max="1200" step="5" value="${e.clipe_segundos}" data-r="clipe_segundos" aria-label="${T('Tempo','Time')}">`:''}</div>`;
+  h+=`<div class="box v"><b>${T('Atalho para salvar','Shortcut to save')}</b><small>${T('Dentro do jogo, puxe a barra de cima e toque em Clipar agora no aviso do BlayLive. Dá também para pôr o botão Clipar nas configurações rápidas do Android.','Inside a game, pull down the top bar and tap Clip now on the BlayLive notification. You can also add the Clip button to the Android quick settings.')}</small></div>`;
+  h+=sw('botao',T('Botão flutuante','Floating button'),e.botao&&!e.podeBotao?T('Falta permitir: desligue e ligue de novo','Permission missing: turn it off and on again'):T('Uma tesoura por cima dos jogos. Arraste para onde quiser. Ela aparece no vídeo','Scissors on top of games. Drag it anywhere. It shows in the video'));
+  h+=`<div class="box v"><b>${T('Salvar em','Save to')}</b><small>${e.pasta||T('Galeria, no álbum BlayLive','Gallery, in the BlayLive album')}</small><div class="ops"><button class="op v" data-f="pasta">${T('Mudar pasta','Change folder')}</button>${e.pasta?`<button class="op v" data-f="galeria">${T('Usar a galeria','Use the gallery')}</button>`:''}</div></div>`;
+  return h+`<h2>${T('Qualidade do clipe','Clip quality')}</h2><p>${T('Separada da qualidade da transmissão','Separate from the stream quality')}</p>`+quality('clipe')+sw('clipe_aviso',T('Avisar quando salvar','Tell me when it is saved'),T('O celular vibra','The phone vibrates'))}
+const TEMAS=[['Preto','Black',[1,1,1],'#101010'],['Vermelho','Red',[1.45,.16,.2],'#ab1318'],['Azul escuro','Dark blue',[.18,.36,1.3],'#152a99'],['Roxo','Purple',[.85,.28,1.45],'#6421ab'],['Verde Floresta','Forest green',[.2,.85,.36],'#18642a']];
+const VIDRO=[['#4b4d57','#666974'],['#a01018','#cf2a34'],['#1b36b4','#3d62e6'],['#6a24b8','#9a4ade'],['#17672f','#22703c']];
+function vAj(){return `<h2 style="margin-top:8px">${T('Configurações','Settings')}</h2><p>${T('Mudam na hora','They change right away')}</p>
+<div class="box v"><b>${T('Tema','Theme')}<span class="val">${TEMAS[e.tema][e.ingles?1:0]}</span></b><div class="temas">${TEMAS.map((t,i)=>`<button aria-pressed="${e.tema==i}" aria-label="${t[e.ingles?1:0]}" data-g="tema" data-v="${i}"><i style="--c:${t[3]}"></i></button>`).join('')}</div></div>
+<div class="box v"><b>${T('Idioma','Language')}</b><div class="ops"><button class="op v ${e.ingles?'':'go'}" data-g="ingles" data-v="0">Português</button><button class="op v ${e.ingles?'go':''}" data-g="ingles" data-v="1">English</button></div></div>
+<div class="box v"><b>${T('Quem faz o trabalho','What does the work')}</b><small>${T('O chip de vídeo gasta menos bateria','The video chip uses less battery')}</small><div class="ops">${op('cpu',0,T('Chip de vídeo','Video chip'))}${op('cpu',1,T('Processador','CPU'))}</div></div>
+<p class="pe">BlayLive ${e.versao} · Android<br>${T('Código aberto','Open source')}: github.com/Blaiddss/BlayLive</p>`}
+let mexendo=false;
+function poe(id,h){if(texto[id]!==h){texto[id]=h;const p=$(id),y=p.scrollTop;p.innerHTML=h;p.scrollTop=y}}
+function nav(){poe('nav',[['live','live',T('Transmitir','Stream'),e.live,''],['clipar','clip',T('Clipar','Clip'),e.clipe,'c'],['ajustes','aj',T('Ajustes','Settings'),false,'']].map(x=>`<button class="${x[0]==onde?'on go v':''} ${x[3]?'lig':''}" data-a="${x[0]}" aria-current="${x[0]==onde}">${svg(x[1])}${x[2]}<i class="p ${x[4]}"></i></button>`).join(''))}
+function aba(a){onde=a;for(const p of document.querySelectorAll('.pag'))p.classList.toggle('on',p.id==a);nav()}
+let dito='';
+function diz(t,c){const k=t+c;if(!t){dito='';$('msg').classList.remove('on');return}if(k!==dito){dito=k;$('msg').innerHTML=`<i class="p ${c}"></i>`;$('msg').append(t);$('msg').classList.add('on')}}
+function ler(){
+  try{e=JSON.parse(A.estado())}catch{return}
+  if(e.versao===undefined)return;
+  document.documentElement.lang=e.ingles?'en':'pt-BR';
+  ['--b','--c2'].forEach((v,k)=>document.documentElement.style.setProperty(v,VIDRO[e.tema][k]));
+  if(!mexendo){poe('live',vLive());poe('clipar',vClip());poe('ajustes',vAj());nav()}
+  const g=$('gente'),t=$('tempo'),m=$('tem');
+  if(g)g.textContent=e.assistindo+T(' assistindo',' watching');
+  if(t)t.textContent=rel((e.agora-e.desde)/1000);
+  if(m)m.textContent=e.tem>=e.segundos?T('Tudo pronto. Toque quando quiser.','All set. Tap whenever you like.'):T('Já tem ','So far ')+rel(e.tem)+T(' de ',' of ')+rel(e.segundos)+'.';
+  if(e.salvando)diz(T('Salvando o clipe…','Saving the clip…'),'c');
+  else if(e.salvo)diz(T('Clipe salvo · ','Clip saved · ')+e.salvo,'c');
+  else if(e.salvoErro)diz(T('O clipe não foi salvo: ','The clip was not saved: ')+e.salvoErro,'');
+  else if(copiou>Date.now())diz(T('Link copiado','Link copied'),'g');
+  else diz(e.recado,'g')}
+let copiou=0;
+document.addEventListener('click',x=>{const b=x.target.closest('button');if(!b)return;
+  if(b.dataset.a)aba(b.dataset.a);else if(b.dataset.g)guarda(b.dataset.g,+b.dataset.v);else if(b.dataset.f){if(b.dataset.f=='copiar')copiou=Date.now()+2500;faz(b.dataset.f)}});
+document.addEventListener('input',x=>{if(!x.target.dataset.r)return;mexendo=true;const l=x.target.previousElementSibling.querySelector('.val'),v=+x.target.value;l.textContent=x.target.dataset.r=='clipe_segundos'?rel(v):v});
+document.addEventListener('change',x=>{if(!x.target.dataset.r)return;mexendo=false;guarda(x.target.dataset.r,+x.target.value)});
+// A mesma luz de fundo do programa do Windows (src/ui.rs).
+const g=$('luz').getContext('2d'),W=30,H=44,img=g.createImageData(W,H);let tint=[1,1,1];
+function luz(t){const{sin,cos,exp}=Math,blob=(x,y,cx,cy,rx,ry)=>exp(-(((x-cx)/rx)**2)-((y-cy)/ry)**2);
+  for(let j=0;j<H;j++)for(let i=0;i<W;i++){const x=i/(W-1),y=j/(H-1),v=5+92*blob(x,y,.34+.2*sin(t*.23),-.06+.1*cos(t*.31),.6,.4)+30*blob(x,y,.02+.1*cos(t*.19),.16+.16*sin(t*.27),.4,.34)+26*blob(x,y,.8+.16*sin(t*.17),.98+.1*cos(t*.21),.5,.26),o=(j*W+i)*4;
+    for(let c=0;c<3;c++)img.data[o+c]=v*tint[c];img.data[o+3]=255}g.putImageData(img,0,0)}
+ler();setInterval(()=>{if(!document.hidden)ler()},500);
+setInterval(()=>{if(document.hidden||e.tema===undefined)return;tint=tint.map((v,i)=>v+(TEMAS[e.tema][2][i]-v)*.18);luz(6+performance.now()/1000*3)},50);
+</script>
+</body>
+</html>

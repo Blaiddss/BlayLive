@@ -1,12 +1,11 @@
 //! A fita dos clipes: guarda só os últimos segundos, já codificados. O que passa do tempo
 //! escolhido é jogado fora na hora; nada fica no PC até a pessoa apertar o atalho.
-use crate::encoder::AAC_CONFIG;
+use crate::h264::AAC_CONFIG;
 use crate::guard::Hold;
 use crate::mp4::{self, Reel, AUDIO_SCALE, VIDEO_SCALE};
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, BufWriter, Write};
-use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -53,7 +52,7 @@ impl Block {
             Store::Disk(f) => {
                 let (mut at, end, mut buf) = (0, self.len(), vec![0; 1 << 20]);
                 while at < end {
-                    let n = f.seek_read(&mut buf[..(end - at).min(1 << 20) as usize], at)?;
+                    let n = read_at(f, &mut buf[..(end - at).min(1 << 20) as usize], at)?;
                     if n == 0 {
                         return Err(io::ErrorKind::UnexpectedEof.into());
                     }
@@ -193,21 +192,12 @@ impl Tape {
 
     fn to_disk(&self, b: &Block) -> io::Result<File> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        const TEMPORARY: u32 = 0x100;
-        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
         std::fs::create_dir_all(&self.dir)?;
         if free_space(&self.dir) < (1 << 30) {
             return Err(io::ErrorKind::StorageFull.into());
         }
         let name = format!("{}-{}.tmp", std::process::id(), COUNT.fetch_add(1, Relaxed));
-        let mut f = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .share_mode(0)
-            .attributes(TEMPORARY)
-            .custom_flags(DELETE_ON_CLOSE)
-            .open(self.dir.join(name))?;
+        let mut f = temporary(&self.dir.join(name))?;
         b.copy_to(&mut f)?;
         Ok(f)
     }
@@ -281,6 +271,45 @@ impl Cut {
     }
 }
 
+/// Arquivo que o próprio sistema apaga quando deixa de ser usado, até se o programa cair.
+#[cfg(windows)]
+fn temporary(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const TEMPORARY: u32 = 0x100;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let mut o = File::options();
+    o.read(true).write(true).create_new(true).share_mode(0).attributes(TEMPORARY).custom_flags(DELETE_ON_CLOSE).open(path)
+}
+
+#[cfg(unix)]
+fn temporary(path: &Path) -> io::Result<File> {
+    let f = File::options().read(true).write(true).create_new(true).open(path)?;
+    std::fs::remove_file(path)?;
+    Ok(f)
+}
+
+#[cfg(windows)]
+fn read_at(f: &File, buf: &mut [u8], at: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(f, buf, at)
+}
+
+#[cfg(unix)]
+fn read_at(f: &File, buf: &mut [u8], at: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(f, buf, at)
+}
+
+#[cfg(unix)]
+fn free_space(dir: &Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(dir) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return 0 };
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(dir.as_ptr(), &mut s) } != 0 {
+        return 0;
+    }
+    s.f_bavail as u64 * s.f_frsize as u64
+}
+
+#[cfg(windows)]
 fn free_space(dir: &Path) -> u64 {
     let mut free = 0;
     let dir = windows::core::HSTRING::from(dir.as_os_str());

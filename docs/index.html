@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#050505">
-<meta name="description" content="Transmita sua tela, um aplicativo ou um jogo por um link curto e salve clipes. Grátis e de código aberto, para Windows 10 e 11.">
+<meta name="description" content="Transmita sua tela, um aplicativo ou um jogo por um link curto e salve clipes. Grátis e de código aberto, para Windows 10 e 11 e para Android.">
 <title>BlayLive</title>
 <link rel="icon" href="icone.png">
 <script>
@@ -39,7 +39,9 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 .lang img{width:22px;height:15px}
 .hero{padding:clamp(44px,8vw,104px) 0 40px}
 .hero p{font-size:clamp(18px,2vw,21px);margin:22px 0 34px;max-width:44ch}
-.go{display:flex;flex-wrap:wrap;align-items:center;gap:18px 26px}
+.go{display:flex;flex-wrap:wrap;gap:22px 18px}.go div{display:grid;gap:10px;justify-items:center}
+/* Quem abre pelo celular vê primeiro o do celular. */
+.fone .go div:last-child{order:-1}
 .btn{display:inline-flex;align-items:center;gap:12px;min-height:58px;padding:0 30px;border-radius:29px;background:#fff;color:#080808;font-weight:680;font-size:18px;text-decoration:none;transition:background .18s,transform .12s}
 .btn:hover{background:#dedee2}.btn:active{transform:scale(.98)}
 .btn svg{width:19px;height:19px}
@@ -74,12 +76,12 @@ ol li{counter-increment:n;border-top:1px solid rgba(255,255,255,.28);padding-top
 ol h3::before{content:counter(n) ". "}
 .list{display:grid;grid-template-columns:1fr 1fr;gap:0 48px;margin-top:26px}
 .list div{padding:20px 0;border-top:1px solid var(--line)}
-.note{background:var(--card);border:1px solid var(--line);border-radius:28px;padding:clamp(26px,4vw,44px);display:grid;grid-template-columns:1fr 1.25fr;gap:20px 48px}
+.note{background:var(--card);border:1px solid var(--line);border-radius:28px;padding:clamp(26px,4vw,44px);display:grid;grid-template-columns:1fr 1.25fr;gap:20px 48px}.note h2:not(:first-child){margin-top:20px}.note h2:not(:first-child)~div{padding-top:20px}
 .note p+p{margin-top:14px}
 b{font-weight:660;color:var(--ink)}
 footer{display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:clamp(64px,9vw,110px);padding:26px 0 44px;border-top:1px solid var(--line);font-size:15px;color:var(--dim)}
 footer span:last-child{flex-basis:100%}
-@media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.btn{width:100%;justify-content:center}.shot{border-radius:12px}}
+@media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.note h2:not(:first-child)~div{padding-top:0}.go div{width:100%}.btn{width:100%;justify-content:center}.shot{border-radius:12px}}
 
 /* Aparecer ao rolar: vem de baixo quando a página desce e de cima quando ela sobe. */
 .r{opacity:0;transform:translateY(38px);transition:opacity .35s,transform .45s}
@@ -108,8 +110,10 @@ footer.r{transform:none}
       <p lang="pt-BR">Transmita a tela, um aplicativo ou um jogo. Quem assiste só abre o link, no computador ou no celular. E salve clipes dos melhores momentos.</p>
       <p lang="en">Stream your screen, an app or a game. Viewers just open the link, on a computer or phone. And save clips of the best moments.</p>
       <div class="go">
-        <a class="btn" href="https://github.com/Blaiddss/BlayLive/releases/latest/download/BlayLive.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M6 10l6 6 6-6M4 21h16"/></svg><span lang="pt-BR">Baixar o BlayLive</span><span lang="en">Download BlayLive</span></a>
-        <small><span lang="pt-BR">Windows 10 e 11 · 27 MB · grátis, sem conta</span><span lang="en">Windows 10 and 11 · 27 MB · free, no account</span></small>
+        <div><a class="btn" href="https://github.com/Blaiddss/BlayLive/releases/latest/download/BlayLive.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg><span lang="pt-BR">Baixar para PC</span><span lang="en">Download for PC</span></a>
+        <small><span lang="pt-BR">Windows 10 e 11 · 27 MB</span><span lang="en">Windows 10 and 11 · 27 MB</span></small></div>
+        <div><a class="btn" href="https://github.com/Blaiddss/BlayLive/releases/download/android-v1.8.0/BlayLive.apk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18.5h2"/></svg><span lang="pt-BR">Baixar para Android</span><span lang="en">Download for Android</span></a>
+        <small><span lang="pt-BR">Android 10 ou mais novo · 10 MB</span><span lang="en">Android 10 or newer · 10 MB</span></small></div>
       </div>
     </div>
 
@@ -141,23 +145,23 @@ footer.r{transform:none}
     <section>
       <h2><span lang="pt-BR">No ar em três passos</span><span lang="en">Live in three steps</span></h2>
       <ol>
-        <li><h3 lang="pt-BR">Abra o programa</h3><p lang="pt-BR">É um arquivo só. Não instala nada nem pede conta.</p><h3 lang="en">Open the app</h3><p lang="en">It is a single file. Nothing to install and no account.</p></li>
+        <li><h3 lang="pt-BR">Abra o BlayLive</h3><p lang="pt-BR">No PC é um arquivo só, sem instalar nada. No Android, instale o APK. Não pede conta.</p><h3 lang="en">Open BlayLive</h3><p lang="en">On a PC it is a single file, nothing to install. On Android, install the APK. No account needed.</p></li>
         <li><h3 lang="pt-BR">Escolha o que mostrar</h3><p lang="pt-BR">A tela inteira ou só a janela de um aplicativo ou jogo.</p><h3 lang="en">Choose what to show</h3><p lang="en">The entire screen, or just the window of an app or game.</p></li>
-        <li><h3 lang="pt-BR">Mande o link</h3><p lang="pt-BR">Clique em Transmitir, copie o link e envie para quem vai assistir.</p><h3 lang="en">Send the link</h3><p lang="en">Click Go live, copy the link and send it to whoever will watch.</p></li>
+        <li><h3 lang="pt-BR">Mande o link</h3><p lang="pt-BR">Aperte Transmitir, copie o link e envie para quem vai assistir.</p><h3 lang="en">Send the link</h3><p lang="en">Click Go live, copy the link and send it to whoever will watch.</p></li>
       </ol>
     </section>
 
     <section>
       <h2><span lang="pt-BR">Feito para jogar e mostrar</span><span lang="en">Made for playing and sharing</span></h2>
       <div class="list">
-        <div><h3 lang="pt-BR">Só o som certo</h3><p lang="pt-BR">No modo aplicativo, vai só o som dele. O programa Discord nunca entra na transmissão.</p><h3 lang="en">Only the right sound</h3><p lang="en">In app mode, only that app's sound is sent. The Discord app is never in the stream.</p></div>
-        <div><h3 lang="pt-BR">Clipes do que acabou de acontecer</h3><p lang="pt-BR">Aperte um atalho e os últimos segundos viram um vídeo no seu PC. Você escolhe a duração, a qualidade e a pasta.</p><h3 lang="en">Clips of what just happened</h3><p lang="en">Press a shortcut and the last seconds become a video on your PC. You choose the length, quality and folder.</p></div>
+        <div><h3 lang="pt-BR">Só o som certo</h3><p lang="pt-BR">No PC, ao escolher um aplicativo, vai só o som dele. O programa Discord nunca entra na transmissão.</p><h3 lang="en">Only the right sound</h3><p lang="en">On a PC, when you pick an app, only that app's sound is sent. The Discord app is never in the stream.</p></div>
+        <div><h3 lang="pt-BR">Clipes do que acabou de acontecer</h3><p lang="pt-BR">Aperte um atalho no PC, ou toque no botão do celular, e os últimos segundos viram um vídeo. Você escolhe a duração, a qualidade e a pasta.</p><h3 lang="en">Clips of what just happened</h3><p lang="en">Press a shortcut on the PC, or tap the button on the phone, and the last seconds become a video. You choose the length, quality and folder.</p></div>
         <div><h3 lang="pt-BR">Live e clipes juntos</h3><p lang="pt-BR">Use só um ou os dois ao mesmo tempo. No programa, cada um tem o seu lugar no menu.</p><h3 lang="en">Stream and clips together</h3><p lang="en">Use just one or both at once. In the app, each has its own place in the menu.</p></div>
         <div><h3 lang="pt-BR">Tempo real</h3><p lang="pt-BR">Cada quadro aparece assim que chega. A transmissão não fica gravada em lugar nenhum.</p><h3 lang="en">Real time</h3><p lang="en">Each frame shows up as soon as it arrives. The stream is not recorded anywhere.</p></div>
         <div><h3 lang="pt-BR">Troque sem parar</h3><p lang="pt-BR">Mude de janela ou de qualidade no ar. O link continua o mesmo.</p><h3 lang="en">Change without stopping</h3><p lang="en">Switch window or quality while live. The link stays the same.</p></div>
         <div><h3 lang="pt-BR">Um link por transmissão</h3><p lang="pt-BR">Quando você para, o link antigo deixa de funcionar.</p><h3 lang="en">One link per stream</h3><p lang="en">When you stop, the old link no longer works.</p></div>
-        <div><h3 lang="pt-BR">De 720p até 4K</h3><p lang="pt-BR">Até 120 quadros por segundo, conforme a sua placa e a sua internet.</p><h3 lang="en">From 720p up to 4K</h3><p lang="en">Up to 120 frames per second, depending on your GPU and connection.</p></div>
-        <div><h3 lang="pt-BR">Código aberto</h3><p lang="pt-BR">Todo o código está no <a href="https://github.com/Blaiddss/BlayLive">GitHub</a>, que também compila cada versão.</p><h3 lang="en">Open source</h3><p lang="en">All the code is on <a href="https://github.com/Blaiddss/BlayLive">GitHub</a>, which also builds every release.</p></div>
+        <div><h3 lang="pt-BR">De 720p até 4K</h3><p lang="pt-BR">Até 120 quadros por segundo no PC, conforme a sua placa e a sua internet. No celular, até 1440p.</p><h3 lang="en">From 720p up to 4K</h3><p lang="en">Up to 120 frames per second on a PC, depending on your GPU and connection. On a phone, up to 1440p.</p></div>
+        <div><h3 lang="pt-BR">Código aberto</h3><p lang="pt-BR">Todo o código está no <a href="https://github.com/Blaiddss/BlayLive">GitHub</a>, que também compila cada versão para PC.</p><h3 lang="en">Open source</h3><p lang="en">All the code is on <a href="https://github.com/Blaiddss/BlayLive">GitHub</a>, which also builds every PC release.</p></div>
       </div>
     </section>
 
@@ -166,6 +170,9 @@ footer.r{transform:none}
         <h2><span lang="pt-BR">Se o Windows mostrar um aviso azul</span><span lang="en">If Windows shows a blue warning</span></h2>
         <div lang="pt-BR"><p>Isso acontece com programas novos que ainda não têm assinatura digital. Clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>.</p><p>Baixe sempre por esta página ou pelo GitHub.</p></div>
         <div lang="en"><p>This happens with new apps that are not digitally signed yet. Click <b>More info</b> and then <b>Run anyway</b>.</p><p>Always download from this page or from GitHub.</p></div>
+        <h2><span lang="pt-BR">Se o Android pedir permissão</span><span lang="en">If Android asks for permission</span></h2>
+        <div lang="pt-BR"><p>Isso acontece com aplicativos de fora da loja. Abra o <b>BlayLive.apk</b>, permita <b>instalar apps desconhecidos</b> e toque em <b>Instalar</b>.</p></div>
+        <div lang="en"><p>This happens with apps from outside the store. Open <b>BlayLive.apk</b>, allow <b>installing unknown apps</b> and tap <b>Install</b>.</p></div>
       </div>
     </section>
   </main>
@@ -178,6 +185,7 @@ footer.r{transform:none}
   </footer>
 </div>
 <script>
+document.documentElement.classList.toggle('fone',/Android/i.test(navigator.userAgent));
 const root=document.documentElement,keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
 const langs=[...document.querySelectorAll('[data-lang]')];
 

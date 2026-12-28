@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.blaiddss.blaylive">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <queries>
+        <package android:name="com.discord"/>
+        <package android:name="com.discord.canary"/>
+        <package android:name="com.discord.beta"/>
+        <package android:name="com.discord.ptb"/>
+        <package android:name="com.aliucord"/>
+        <package android:name="com.aliucord.manager"/>
+        <package android:name="dev.beefers.vendetta"/>
+        <package android:name="dev.beefers.vendetta.manager"/>
+        <package android:name="io.github.pyoncord.app"/>
+        <package android:name="io.github.revenge"/>
+        <package android:name="app.revenge"/>
+        <package android:name="app.revenge.manager"/>
+        <package android:name="cocobo1.pupu.app"/>
+    </queries>
+    <application android:label="BlayLive" android:icon="@mipmap/icone" android:theme="@style/Blay" android:name=".Blay"
+        android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale|locale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".Servico" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+        <service android:name=".Atalho" android:exported="true" android:icon="@drawable/clipar" android:label="@string/clipar"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        </service>
+    </application>
+</manifest>

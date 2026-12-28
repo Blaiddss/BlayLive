@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download BlayLive.exe</b></a> · Windows 10 and 11 · 27 MB · free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 27 MB<br><a href="../../releases/download/android-v1.8.0/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 10 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela.png)
 
@@ -25,6 +25,22 @@ In the **Clip** tab, click **Turn clips on** and press **F8** when something coo
 ![BlayLive Clip tab](docs/clipar.png)
 
 The app is available in English and Portuguese. Switch in the Settings tab, with no restart.
+
+<a id="android"></a>
+
+## On your phone (Android)
+
+1. Download `BlayLive.apk` and tap it. Android asks you to allow **installing unknown apps**, because it does not come from the store.
+2. Tap **Go live** to get the link, or **Turn clips on**.
+3. To save a clip inside a game, use the BlayLive notification, the Clip button in quick settings or the floating button.
+
+The link, the clips, the quality, the five themes and both languages work as on the PC. What is different on the phone:
+
+- **Discord sound:** never in the stream, as on the PC. Clips do not include call voices either, because Android does not let any app record them.
+- **One app only:** needs Android 14 or newer. Before that, the entire screen is shown.
+- **Quality:** up to 1440p, never larger than the phone screen.
+- **Rotating the phone** restarts the clip buffer.
+- **New versions:** the app does not tell you. Download it here and install it over the old one.
 
 ## The blue Windows warning
 
@@ -46,13 +62,13 @@ Always download from this page.
 - Only what you choose is streamed, and only while you are live. The video travels through Cloudflare's network to whoever opened the link.
 - Clips stay on your PC only. With them on, the last seconds are kept in memory (long clips also use temporary files) and are erased as time goes by. They only become a video when you press the shortcut.
 - The short link stores only the code and the address of the stream, and disappears within 24 hours.
-- To remove it, delete `BlayLive.exe` and the `%LOCALAPPDATA%\BlayLive` folder.
+- To remove it, delete `BlayLive.exe` and the `%LOCALAPPDATA%\BlayLive` folder. On Android, uninstall it like any app.
 
 Who the app talks to over the internet:
 
 | When | Who | What is sent |
 |---|---|---|
-| On opening and every 6 hours | GitHub | A check for a new version. The download only starts if you click update |
+| On opening and every 6 hours (PC only) | GitHub | A check for a new version. The download only starts if you click update |
 | On opening | Cloudflare | A request for a link address and a test to see if it answers |
 | When creating the short link | BlayLive's link shortener, hosted on Cloudflare | The code and the address of the stream |
 | While streaming | Whoever opens the link, through Cloudflare's network | The picture and sound you chose |
@@ -64,7 +80,7 @@ As with any internet access, these services receive your IP address. See the pri
 **Status:** BlayLive releases are **not** code-signed yet. We have applied to the [SignPath Foundation](https://signpath.org) for free open source code signing, and the application has not been approved. If it is, the certificate will be issued to the SignPath Foundation.
 
 - **Committers, reviewers and approvers:** [Blaiddss](https://github.com/Blaiddss)
-- **Build:** every release is built by [GitHub Actions](.github/workflows/release.yml) from the code on this page.
+- **Build:** every PC release is built by [GitHub Actions](.github/workflows/release.yml) from the code on this page. The Android APK is built and signed by Blaiddss, from the same code (`android/`).
 - **Privacy policy:** [Privacy and removal](#privacy-and-removal)
 
 ## What it does
@@ -115,6 +131,7 @@ Black is the one in the picture at the top. Switch any time with the dots in the
 | Updates | `src/update.rs` | Checks GitHub for a new version, downloads it, verifies the SHA-256 and replaces the `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (bundled) + our own link shortener (`servidor/`) |
 | Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, in English and Portuguese |
+| Android | `android/` | The same Rust server, MP4 and clip buffer; Android screen, sound and encoder in Java |
 
 The link opens together with the app (about 10 seconds) and is tested over the internet before it is shown. It looks like this: `live.blay.workers.dev/29KG9F` (our own shortener, see `servidor/LEIA-ME.md`, in Portuguese). If the shortener fails, you get the full one: `words.trycloudflare.com/29KG9F`.
 
@@ -131,6 +148,8 @@ If you distribute your own version, use your own shortener: change the address i
 .\build.ps1 test       # tests
 .\build.ps1 test '--' --ignored --test-threads=1   # tests with real sound and internet
 ```
+
+To build the APK, see [`android/LEIA-ME.md`](android/LEIA-ME.md) (in Portuguese).
 
 `tools/dlltool` replaces the `dlltool` that ships with "gnu" Rust, which depends on an assembler that is not included.
 

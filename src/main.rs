@@ -7,6 +7,7 @@ mod clip;
 mod encoder;
 mod engine;
 mod gfx;
+mod h264;
 mod guard;
 mod keys;
 mod lang;

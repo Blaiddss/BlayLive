@@ -1,0 +1,21 @@
+[package]
+name = "blaylive-nucleo"
+version = "1.8.0"
+edition = "2021"
+description = "Motor do BlayLive no Android: o mesmo servidor, MP4 e fita dos clipes do Windows"
+
+[lib]
+name = "blaylive"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+libc = "0.2"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = true
