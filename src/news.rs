@@ -15,6 +15,31 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 8, 0],
+        news: &[
+            (
+                "Nova aba Clipar: aconteceu algo legal? Aperte o atalho e os últimos segundos viram um vídeo no seu PC.",
+                "New Clip tab: something cool happened? Press the shortcut and the last seconds become a video on your PC.",
+            ),
+            (
+                "Escolha a tela inteira ou uma janela, a duração (30 segundos, 1 minuto, 5 minutos ou a sua), a qualidade, a pasta e um atalho de uma ou duas teclas.",
+                "Pick the entire screen or one window, the length (30 seconds, 1 minute, 5 minutes or your own), the quality, the folder and a shortcut of one or two keys.",
+            ),
+            (
+                "Dá para clipar e transmitir ao mesmo tempo. O menu agora separa o que é da transmissão e o que é dos clipes.",
+                "You can clip and stream at the same time. The menu now separates what belongs to the stream and to the clips.",
+            ),
+            (
+                "Nos clipes, o som do Discord vai junto. Na transmissão pelo link, o programa do Discord continua de fora.",
+                "Clips include Discord sound. In the stream link, the Discord app still stays out.",
+            ),
+            (
+                "Correção do som: alguns aplicativos podiam sair mudos, e alguns Discords alternativos podiam ser ouvidos na transmissão.",
+                "Sound fix: some apps could come out muted, and some alternative Discord apps could be heard in the stream.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 7, 0],
         news: &[
             (

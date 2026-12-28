@@ -4,7 +4,7 @@ use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
 use crate::guard::{self, Hold};
 use crate::lang::{self, tr, Msg};
-use crate::{encoder, gfx, msg, news, tray, update};
+use crate::{clip, encoder, gfx, msg, news, tray, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
@@ -14,12 +14,16 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod clips;
+
 const BG: Color32 = Color32::from_rgb(5, 5, 5);
 const INK: Color32 = Color32::from_rgb(244, 244, 245);
 const DIM: Color32 = Color32::from_rgb(142, 142, 150);
 /// Texto secundário sobre a parte clara do fundo.
 const SOFT: Color32 = Color32::from_rgb(216, 216, 221);
 const LIVE: Color32 = Color32::from_rgb(255, 68, 56);
+/// A cor dos clipes, em todos os temas: não se confunde com o vermelho da transmissão.
+const CLIP: Color32 = Color32::from_rgb(255, 186, 73);
 
 /// Cores do programa: quanto de vermelho, verde e azul a luz do fundo tem.
 const THEMES: [(&str, &str, [f32; 3]); 5] = [
@@ -106,14 +110,14 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 /// Reduz sem serrilhar nas miniaturas pequenas.
 const SMOOTH: TextureOptions = TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
 
-const RESOLUTIONS: [(&str, u32, u32); 5] = [
+pub const RESOLUTIONS: [(&str, u32, u32); 5] = [
     ("720p", 1280, 720),
     ("1080p", 1920, 1080),
     ("1440p", 2560, 1440),
     ("2K", 2048, 1152),
     ("4K", 3840, 2160),
 ];
-const PRESETS: [(&str, Quality); 3] = [
+pub const PRESETS: [(&str, Quality); 3] = [
     ("720p", Quality { width: 1280, height: 720, fps: 30 }),
     ("1080p", Quality { width: 1920, height: 1080, fps: 60 }),
     ("1440p", Quality { width: 2560, height: 1440, fps: 120 }),
@@ -135,6 +139,7 @@ struct Lists {
 enum Page {
     Source,
     Quality,
+    Clip,
     Device,
     Settings,
 }
@@ -166,6 +171,9 @@ pub struct App {
     device: Option<Device>,
     saved_device: Option<String>,
     cursor: bool,
+    /// As escolhas da aba Clipar, separadas das da transmissão.
+    clip: clip::Config,
+    clips: clips::State,
     /// Abre junto com o Windows.
     at_boot: bool,
     session: Option<Arc<Shared>>,
@@ -206,6 +214,8 @@ pub fn run() -> Result<(), String> {
     let is = |k: &str, v: &str| saved.lines().any(|l| l.split_once('=') == Some((k, v)));
     lang::set(if saved.contains("idioma=") { is("idioma", "en") } else { lang::english() });
     tray::KEEP.store(is("setinha", "1"), Relaxed);
+    // Os clipes voltam a gravar sozinhos, mesmo sem a janela.
+    clip::apply(&clip::Config::load(&saved));
     // Ligando o PC, com a opção da setinha, a janela nem aparece.
     let mut hide = tray::KEEP.load(Relaxed) && std::env::args().any(|a| a == tray::AT_BOOT);
     let mut falls = 0;
@@ -235,6 +245,7 @@ pub fn run() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_secs(1));
     };
+    clip::quit();
     if let Some(s) = ON_AIR.hold().take() {
         s.finish();
         std::thread::sleep(Duration::from_millis(350));
@@ -455,6 +466,7 @@ impl App {
 
         let sheen = load_sheen(&cc.egui_ctx);
         SHEEN.set([sheen[0].id(), sheen[1].id()]);
+        clip::PICKING.store(false, Relaxed);
         let mut app = Self {
             lists,
             active,
@@ -480,6 +492,8 @@ impl App {
             device: None,
             saved_device: None,
             cursor: true,
+            clip: clip::config(),
+            clips: Default::default(),
             at_boot: tray::at_boot(),
             session: None,
             error: None,
@@ -559,9 +573,9 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\nnovidades={}\ndevice={device}\n",
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\nnovidades={}\ndevice={device}\n{}",
                     self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en"),
-                    tray::KEEP.load(Relaxed) as u8, capture::SHOW_ME.load(Relaxed) as u8, self.news_seen
+                    tray::KEEP.load(Relaxed) as u8, capture::SHOW_ME.load(Relaxed) as u8, self.news_seen, self.clip.lines()
                 ),
             );
         }
@@ -595,6 +609,7 @@ impl App {
         if let (Some(s), Some(w)) = (&self.session, self.wanted()) {
             s.change(w);
         }
+        self.clip_apply(); // a placa e o cursor valem para os dois
     }
 
     fn pick(&mut self, s: Source) {
@@ -609,6 +624,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         if self.page != page {
+            self.clip_leave();
             self.page = page;
             self.page_since = Instant::now();
         }
@@ -642,8 +658,9 @@ impl App {
         self.windows.clone_from(&l.windows);
         let shots = std::mem::take(&mut l.shots);
         let gpus = l.gpus.take();
-        l.chosen = self.source.as_ref().map(|s| s.target);
-        l.apps = self.apps && self.page == Page::Source;
+        let clipping = self.page == Page::Clip;
+        l.chosen = if clipping { self.clips.source.as_ref() } else { self.source.as_ref() }.map(|s| s.target);
+        l.apps = if clipping { matches!(self.clip.place, clip::Place::App { .. }) } else { self.apps && self.page == Page::Source };
         drop(l);
         if let Some(g) = gpus {
             let saved = self.saved_device.take();
@@ -806,6 +823,7 @@ fn copy(text: &str) -> bool {
 enum Icon {
     Apps,
     Gauge,
+    Scissors,
     Chip,
     Gear,
     Play,
@@ -835,6 +853,12 @@ fn paint_icon(p: &Painter, c: Pos2, icon: Icon, s: f32, color: Color32) {
                 .collect();
             p.add(Shape::line(pts, st));
             line([0.0, 0.1], [0.2, -0.16]);
+        }
+        Icon::Scissors => {
+            for k in [-1.0, 1.0] {
+                p.circle_stroke(c + vec2(0.24 * k, 0.29) * s, 0.15 * s, st);
+                line([0.15 * k, 0.17], [-0.26 * k, -0.46]);
+            }
         }
         Icon::Chip => {
             p.rect_stroke(r(-0.3, -0.3, 0.6, 0.6), 3.0, st, StrokeKind::Middle);
@@ -1285,20 +1309,37 @@ impl App {
             Some(_) => "GPU",
             None => "",
         };
+        let clips = if self.clip.on { tr("Ligado", "On") } else { tr("Desligado", "Off") };
+        // O título de cada grupo separa o que é só da transmissão do que é só dos clipes.
         let items = [
-            (Page::Source, Icon::Apps, tr("Tela e apps", "Screen and apps"), count),
-            (Page::Quality, Icon::Gauge, tr("Qualidade", "Quality"), self.quality().height.to_string() + "p"),
-            (Page::Device, Icon::Chip, tr("Desempenho", "Performance"), device.to_string()),
-            (Page::Settings, Icon::Gear, tr("Configurações", "Settings"), tr("PT", "EN").to_string()),
+            (Some((tr("TRANSMISSÃO", "STREAM"), LIVE)), Page::Source, Icon::Apps, tr("Tela e apps", "Screen and apps"), count),
+            (None, Page::Quality, Icon::Gauge, tr("Qualidade", "Quality"), self.quality().height.to_string() + "p"),
+            (Some((tr("CLIPES", "CLIPS"), CLIP)), Page::Clip, Icon::Scissors, tr("Clipar", "Clip"), clips.to_string()),
+            (Some((tr("GERAL", "GENERAL"), DIM)), Page::Device, Icon::Chip, tr("Desempenho", "Performance"), device.to_string()),
+            (None, Page::Settings, Icon::Gear, tr("Configurações", "Settings"), tr("PT", "EN").to_string()),
         ];
-        let top = area.min.y + 84.0;
-        let idx = items.iter().position(|i| i.0 == self.page).unwrap_or(0);
-        let y = ui.ctx().animate_value_with_time(Id::unique("nav"), idx as f32 * 56.0, 0.18);
-        let sel = Rect::from_min_size(pos2(x, top + y), vec2(area.width() - 34.0, 50.0));
-        p.rect_filled(sel, 16.0, black(0.22));
-        glass(&p, sel, 16.0, 0.6, 0.0);
-        for (i, (page, icon, text, info)) in items.into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(x, top + i as f32 * 56.0), sel.size());
+        // Em uma janela baixa, tudo fica um pouco mais junto.
+        let tall = ((area.height() - 600.0) / 120.0).clamp(0.0, 1.0);
+        let (pitch, title) = (44.0 + 6.0 * tall, 21.0 + 7.0 * tall);
+        let mut end = area.min.y + 74.0;
+        let tops = items.each_ref().map(|i| {
+            end += if i.0.is_some() { title } else { 0.0 };
+            let y = end;
+            end += pitch;
+            y
+        });
+        let idx = items.iter().position(|i| i.1 == self.page).unwrap_or(0);
+        let y = ui.ctx().animate_value_with_time(Id::unique("nav"), tops[idx] - area.min.y, 0.18);
+        let sel = Rect::from_min_size(pos2(x, area.min.y + y), vec2(area.width() - 34.0, pitch - 4.0));
+        p.rect_filled(sel, 15.0, black(0.22));
+        glass(&p, sel, 15.0, 0.6, 0.0);
+        for (i, (group, page, icon, text, info)) in items.into_iter().enumerate() {
+            if let Some((name, color)) = group {
+                let y = tops[i] - title / 2.0 + 1.0;
+                p.circle_filled(pos2(x + 17.0, y), 3.0, color);
+                p.text(pos2(x + 27.0, y), Align2::LEFT_CENTER, name, bold(11.0), DIM);
+            }
+            let r = Rect::from_min_size(pos2(x, tops[i]), sel.size());
             let t = touch(ui, r, ("nav", i), text, page == self.page);
             let on = ease(ui.ctx().animate_bool_with_time(Id::unique(("nav-on", i)), page == self.page, 0.2));
             let ink = mix(SOFT, INK, on.max(t.hover));
@@ -1306,14 +1347,18 @@ impl App {
             paint_icon(&p, pos2(r.min.x + 32.0 + dx, r.center().y), icon, 18.0, ink);
             p.text(pos2(r.min.x + 60.0 + dx, r.center().y), Align2::LEFT_CENTER, text, bold(15.5), ink);
             p.text(pos2(r.max.x - 14.0, r.center().y), Align2::RIGHT_CENTER, info, body(13.0), SOFT);
-            focus_ring(&p, &t, r, 16.0);
+            focus_ring(&p, &t, r, 15.0);
+            if page == Page::Clip && self.clip.on {
+                let w = p.layout_no_wrap(clips.into(), body(13.0), SOFT).size().x;
+                p.circle_filled(pos2(r.max.x - 24.0 - w, r.center().y), 3.5, CLIP);
+            }
             if t.r.clicked() {
                 self.go(page);
             }
         }
 
         // Temas: uma bolinha para cada cor.
-        let y = top + 4.0 * 56.0 + 26.0;
+        let y = end + 18.0 + 6.0 * tall;
         let mut shown = tr(THEMES[self.theme].0, THEMES[self.theme].1);
         for (i, (pt, en, tint)) in THEMES.into_iter().enumerate() {
             let name = tr(pt, en);
@@ -1460,9 +1505,14 @@ impl App {
 
     fn main(&mut self, ui: &mut Ui, area: Rect) {
         let inner = Rect::from_min_max(area.min + vec2(14.0, 54.0), area.max - vec2(24.0, 0.0));
-        let hero_h = (inner.height() * 0.44).clamp(250.0, 420.0);
+        let clipping = self.page == Page::Clip;
+        let hero_h = if clipping { (inner.height() * 0.36).clamp(214.0, 300.0) } else { (inner.height() * 0.44).clamp(250.0, 420.0) };
         let hero = Rect::from_min_size(inner.min, vec2(inner.width(), hero_h));
-        self.hero(ui, hero);
+        if clipping {
+            self.clip_hero(ui, hero);
+        } else {
+            self.hero(ui, hero);
+        }
 
         // Folga dos lados para a luz em volta dos botões não ser cortada.
         const SIDE: i8 = 12;
@@ -1477,6 +1527,7 @@ impl App {
                 Frame::new().inner_margin(Margin::symmetric(SIDE, 0)).show(ui, |ui| match self.page {
                     Page::Source => self.sources(ui),
                     Page::Quality => self.qualities(ui),
+                    Page::Clip => self.clipping(ui),
                     Page::Device => self.devices(ui),
                     Page::Settings => self.settings(ui),
                 })
@@ -1486,16 +1537,13 @@ impl App {
         self.glow.paint(ui.painter(), edge, 1.0, 0.0);
     }
 
-    fn hero(&mut self, ui: &mut Ui, r: Rect) {
+    /// Fundo do destaque: a imagem do que está escolhido, com transição ao trocar.
+    fn backdrop(&self, ui: &Ui, r: Rect, target: Option<Target>) -> (Painter, Frost) {
         let t = Instant::now().saturating_duration_since(self.born + Duration::from_millis(850)).as_secs_f32();
         let k = ease(t / 0.5);
         let mut p = ui.painter_at(r.expand(4.0));
         p.multiply_opacity(k);
-        let pad = 24.0;
-
-        // Imagem do que está escolhido, com transição ao trocar.
         p.rect_filled(r, 28.0, shade(15, 16));
-        let target = self.source.as_ref().map(|s| s.target);
         let tex = target.and_then(|t| self.textures.get(&t));
         let fade = ui.ctx().animate_bool_with_time(Id::unique(("destaque", target)), tex.is_some(), 0.35);
         let back = Frost { tex: tex.map(|t| t[1].id()), area: r, uv: cover(r, 1.0), fade };
@@ -1506,6 +1554,13 @@ impl App {
         // A textura começa acima do cartão para a sombra só aparecer do meio para baixo.
         let uv = Rect::from_min_max(pos2(0.0, -0.45), pos2(1.0, 1.0));
         p.add(RectShape::filled(r, 28, Color32::WHITE).with_texture(self.shade.id(), uv));
+        (p, back)
+    }
+
+    fn hero(&mut self, ui: &mut Ui, r: Rect) {
+        let pad = 24.0;
+        let (p, back) = self.backdrop(ui, r, self.source.as_ref().map(|s| s.target));
+        tag(&p, r.min + vec2(pad, pad + 2.0), tr("Transmissão", "Stream"), Some(LIVE), back);
 
         let status = self.session.as_ref().map(|s| (s.status(), s.hub.viewers()));
         if let Some((st, _)) = &status {
@@ -1548,7 +1603,7 @@ impl App {
             None => {
                 // Só avisa sobre o som quando a transmissão ficaria muda.
                 let note = match &self.source {
-                    Some(s) if crate::procs::is_discord(&s.detail) => tr("Sem som: o Discord nunca é gravado", "No sound: Discord is never recorded"),
+                    Some(s) if crate::procs::is_discord(&s.detail) => tr("Sem som: o Discord não vai na transmissão", "No sound: Discord is never streamed"),
                     Some(_) => "",
                     None => tr("Clique em uma janela aqui embaixo", "Click a window down here"),
                 };
@@ -1689,10 +1744,17 @@ impl App {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 90.0), Sense::hover());
             ui.painter().text(r.left_top() + vec2(4.0, 10.0), Align2::LEFT_TOP, tr("Abra um aplicativo ou jogo e ele aparece aqui.", "Open an app or game and it shows up here."), body(15.0), DIM);
         }
+        let chosen = self.source.as_ref().map(|s| s.target);
+        self.cards(ui, &list, chosen, Self::pick);
+        ui.add_space(24.0);
+    }
+
+    /// Cartões com a prévia de cada tela ou janela.
+    fn cards(&mut self, ui: &mut Ui, list: &[Source], chosen: Option<Target>, pick: fn(&mut Self, Source)) {
         self.grid(ui, list.len(), 236.0, |w| w * 9.0 / 16.0 + 56.0, |app, ui, r, p, i| {
             let s = &list[i];
             let name = s.name();
-            let on = app.source.as_ref().is_some_and(|c| c.target == s.target);
+            let on = chosen == Some(s.target);
             let t = touch(ui, r, ("fonte", s.target), name.text(), on);
             let sel = ease(ui.ctx().animate_bool_with_time(Id::unique(("sel", s.target)), on, 0.22));
             let img = Rect::from_min_size(r.min, vec2(r.width(), r.width() * 9.0 / 16.0));
@@ -1720,10 +1782,9 @@ impl App {
             label(p, pos2(r.min.x + 4.0, y), Align2::LEFT_CENTER, name.text(), bold(14.5), mix(Color32::from_rgb(200, 200, 205), INK, t.hover.max(sel)), r.width() - 8.0);
             label(p, pos2(r.min.x + 4.0, y + 19.0), Align2::LEFT_CENTER, &s.detail, body(12.5), DIM, r.width() - 8.0);
             if t.r.clicked() {
-                app.pick(s.clone());
+                pick(app, s.clone());
             }
         });
-        ui.add_space(24.0);
     }
 
     /// Caixa de escolha: vidro translúcido; cheio, na cor do tema, quando marcada.
@@ -1748,28 +1809,59 @@ impl App {
     }
 
     fn qualities(&mut self, ui: &mut Ui) {
-        self.heading(ui, tr("Qualidade", "Quality"), tr("Pode mudar no meio da transmissão", "You can change it while live"));
-        self.grid(ui, 4, 176.0, |_| 142.0, |app, ui, r, p, i| {
+        self.heading(ui, tr("Qualidade da transmissão", "Stream quality"), tr("Pode mudar no meio dela", "You can change it while live"));
+        self.quality_cards(ui, false);
+        ui.add_space(24.0);
+    }
+
+    /// Opção, resolução e quadros por segundo da transmissão ou dos clipes.
+    fn knobs(&mut self, clip: bool) -> (&mut usize, &mut usize, &mut u32) {
+        if clip {
+            (&mut self.clip.preset, &mut self.clip.res, &mut self.clip.fps)
+        } else {
+            (&mut self.preset, &mut self.custom_res, &mut self.custom_fps)
+        }
+    }
+
+    fn turned(&mut self, clip: bool) {
+        if clip { self.clip_change() } else { self.apply() }
+    }
+
+    fn quality_cards(&mut self, ui: &mut Ui, clip: bool) {
+        self.grid(ui, 4, 176.0, |_| if clip { 128.0 } else { 142.0 }, |app, ui, r, p, i| {
+            let (preset, res, fps) = app.knobs(clip);
+            let (preset, res, fps) = (*preset, *res, *fps);
             let (title, q) = match PRESETS.get(i) {
                 Some((n, q)) => (*n, *q),
                 None => {
-                    let (_, width, height) = RESOLUTIONS[app.custom_res];
-                    ("Custom", Quality { width, height, fps: app.custom_fps })
+                    let (_, width, height) = RESOLUTIONS[res];
+                    ("Custom", Quality { width, height, fps })
                 }
             };
             let sub = if i == 3 {
-                format!("{} · {} fps", RESOLUTIONS[app.custom_res].0, q.fps)
+                format!("{} · {} fps", RESOLUTIONS[res].0, q.fps)
             } else {
                 format!("{} fps", q.fps)
             };
-            let up = (q.bitrate() as f32 / 1e6).round();
-            let note = msg!("Usa {up} Mbps de upload", "Uses {up} Mbps of upload");
-            if Self::choice(ui, p, r, ("qualidade", i), app.preset == i, title, &sub, note.text()).clicked() {
-                app.preset = i;
-                app.apply();
+            let note = if clip {
+                let mb = q.clip_bitrate() as f32 / 8e6 * app.clip.length() as f32;
+                if mb < 1000.0 {
+                    msg!("Uns {mb:.0} MB por clipe", "About {mb:.0} MB per clip")
+                } else {
+                    let gb = mb / 1000.0;
+                    msg!("Uns {gb:.1} GB por clipe", "About {gb:.1} GB per clip")
+                }
+            } else {
+                let up = (q.bitrate() as f32 / 1e6).round();
+                msg!("Usa {up} Mbps de upload", "Uses {up} Mbps of upload")
+            };
+            if Self::choice(ui, p, r, ("qualidade", clip, i), preset == i, title, &sub, note.text()).clicked() {
+                *app.knobs(clip).0 = i;
+                app.turned(clip);
             }
         });
-        let open = ease(ui.ctx().animate_bool_with_time(Id::unique("custom"), self.preset == 3, 0.25));
+        let custom = *self.knobs(clip).0 == 3;
+        let open = ease(ui.ctx().animate_bool_with_time(Id::unique(("custom", clip)), custom, 0.25));
         if open > 0.0 {
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 156.0 * open), Sense::hover());
             let mut p = ui.painter_at(area);
@@ -1778,56 +1870,74 @@ impl App {
             p.rect(r, 20.0, shade(13, 14), Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
             let mut x = r.min.x + 18.0;
             for (i, (name, w, h)) in RESOLUTIONS.into_iter().enumerate() {
-                let b = Pill { text: name, icon: None, on: self.custom_res == i, h: 38.0, font: 14.0 };
-                let (resp, pr) = pill(ui, &p, pos2(x, r.min.y + 18.0), ("res", i), b, true);
+                let b = Pill { text: name, icon: None, on: *self.knobs(clip).1 == i, h: 38.0, font: 14.0 };
+                let (resp, pr) = pill(ui, &p, pos2(x, r.min.y + 18.0), ("res", clip, i), b, true);
                 x = pr.max.x + 8.0;
                 if resp.on_hover_text(format!("{w} × {h}")).clicked() {
-                    self.custom_res = i;
-                    self.apply();
+                    *self.knobs(clip).1 = i;
+                    self.turned(clip);
                 }
             }
-            self.fps_slider(ui, &p, Rect::from_min_max(pos2(r.min.x + 20.0, r.min.y + 78.0), pos2(r.max.x - 20.0, r.max.y - 18.0)));
+            let line = Rect::from_min_max(pos2(r.min.x + 20.0, r.min.y + 78.0), pos2(r.max.x - 20.0, r.max.y - 18.0));
+            let fps = *self.knobs(clip).2;
+            let scale = [|v: f32| (v - 1.0) / 119.0, |k: f32| (1.0 + k * 119.0).round()];
+            let name = tr("Quadros por segundo", "Frames per second");
+            let (fps, settled) = Self::slider(ui, &p, line, ("fps", clip), name, fps, 1..=120, scale, |d| d);
+            *self.knobs(clip).2 = fps;
+            // Arrastando, só aplica ao soltar, para não reiniciar o codificador a cada passo.
+            let id = Id::unique(("fps em uso", clip));
+            if settled && (clip || self.wanted().is_some()) && ui.ctx().data(|m| m.get_temp::<u32>(id)) != Some(fps) {
+                ui.ctx().data_mut(|m| m.insert_temp(id, fps));
+                self.turned(clip);
+            }
         }
-        ui.add_space(24.0);
     }
 
-    fn fps_slider(&mut self, ui: &mut Ui, p: &Painter, r: Rect) {
+    /// Barra de arrastar com o número ao lado. `scale` = do valor para a posição (0 a 1) e de volta.
+    /// Devolve o valor e se a pessoa já soltou.
+    #[allow(clippy::too_many_arguments)]
+    fn slider(
+        ui: &mut Ui,
+        p: &Painter,
+        r: Rect,
+        id: impl std::hash::Hash + std::fmt::Debug,
+        name: &str,
+        value: u32,
+        range: std::ops::RangeInclusive<u32>,
+        scale: [fn(f32) -> f32; 2],
+        look: impl FnOnce(DragValue) -> DragValue,
+    ) -> (u32, bool) {
         let y = r.center().y;
-        p.text(pos2(r.min.x, y), Align2::LEFT_CENTER, tr("Quadros por segundo", "Frames per second"), bold(14.0), INK);
+        let (min, max, mut now) = (*range.start(), *range.end(), value);
+        p.text(pos2(r.min.x, y), Align2::LEFT_CENTER, name, bold(14.0), INK);
         let field = Rect::from_center_size(pos2(r.max.x - 34.0, y), vec2(68.0, 38.0));
         let track = Rect::from_min_max(pos2(r.min.x + 172.0, y - 14.0), pos2(field.min.x - 20.0, y + 14.0));
-        let before = self.custom_fps;
-        let id = Id::unique("fps");
+        let id = Id::unique(("barra", id));
         let resp = ui.interact(track, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
-        resp.widget_info(|| WidgetInfo::slider(true, before as f64, tr("Quadros por segundo", "Frames per second")));
+        resp.widget_info(|| WidgetInfo::slider(true, value as f64, name));
         if let Some(pos) = resp.interact_pointer_pos() {
             let k = ((pos.x - track.min.x) / track.width()).clamp(0.0, 1.0);
-            self.custom_fps = (1.0 + k * 119.0).round() as u32;
+            now = (scale[1](k) as u32).clamp(min, max);
         }
         if resp.has_focus() {
             let step = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
-            self.custom_fps = (self.custom_fps as i32 + step).clamp(1, 120) as u32;
+            now = (now as i32 + step).clamp(min as i32, max as i32) as u32;
         }
-        let k = ui.ctx().animate_value_with_time(id.with("k"), (self.custom_fps - 1) as f32 / 119.0, 0.08);
+        let k = ui.ctx().animate_value_with_time(id.with("k"), scale[0](now as f32), 0.08);
         let bar = |a: f32, b: f32| Rect::from_min_max(pos2(a, y - 2.5), pos2(b, y + 2.5));
         let kx = track.min.x + k * track.width();
         p.rect_filled(bar(track.min.x, track.max.x), 2.5, shade(44, 47));
         p.rect_filled(bar(track.min.x, kx), 2.5, accent(0));
         let grow = ui.ctx().animate_bool_with_time(id.with("g"), resp.hovered() || resp.dragged() || resp.has_focus(), 0.12);
         p.circle_filled(pos2(kx, y), 8.0 + 2.0 * grow, Color32::WHITE);
-        let mut v = self.custom_fps;
-        let d = ui.put(field, DragValue::new(&mut v).range(1..=120).speed(0.3));
-        self.custom_fps = v.clamp(1, 120);
-        // Arrastando, só aplica ao soltar, para não reiniciar o codificador a cada passo.
-        let settled = !resp.dragged() && !d.dragged() && !d.has_focus();
-        if settled && self.wanted().is_some() && ui.ctx().data(|m| m.get_temp::<u32>(id)) != Some(self.custom_fps) {
-            ui.ctx().data_mut(|m| m.insert_temp(id, self.custom_fps));
-            self.apply();
-        }
+        // Em um espaço só dele: o campo não empurra nem puxa o que vem depois na página.
+        let mut own = ui.new_child(UiBuilder::new().max_rect(field).id_salt(id));
+        let d = own.put(field, look(DragValue::new(&mut now).range(range).speed(0.3)));
+        (now.clamp(min, max), !resp.dragged() && !d.dragged() && !d.has_focus())
     }
 
     fn devices(&mut self, ui: &mut Ui) {
-        self.heading(ui, tr("Quem faz o trabalho", "Who does the work"), tr("Pode mudar no meio da transmissão", "You can change it while live"));
+        self.heading(ui, tr("Quem faz o trabalho", "Who does the work"), tr("Vale para a transmissão e para os clipes", "Used for both the stream and the clips"));
         let gpus = self.gpus.clone();
         self.grid(ui, gpus.len() + 1, 250.0, |_| 142.0, |app, ui, r, p, i| {
             let (dev, title, sub, note) = match gpus.get(i) {
@@ -2013,6 +2123,7 @@ impl App {
     }
 
     fn toasts(&mut self, ui: &Ui, full: Rect) {
+        self.clip_toast();
         let status = self.session.as_ref().map(|s| s.status());
         if let Some(n) = status.as_ref().and_then(|s| s.notice.clone()) {
             if self.toast.as_ref().is_none_or(|t| t.0 < n.0) && n.0.elapsed() < Duration::from_secs(6) {

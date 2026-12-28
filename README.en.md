@@ -4,9 +4,9 @@
 
 <p align="center"><a href="README.md"><img src="docs/brasil.svg" height="14" alt=""> Português</a> &nbsp;·&nbsp; <img src="docs/eua.svg" height="14" alt=""> <b>English</b></p>
 
-<p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone.</p>
+<p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download BlayLive.exe</b></a> · Windows 10 and 11 · 26 MB · free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download BlayLive.exe</b></a> · Windows 10 and 11 · 27 MB · free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela.png)
 
@@ -17,6 +17,12 @@
 1. Download and open `BlayLive.exe`. It is a single file: nothing to install and no account.
 2. Choose **Entire screen** or **App / game**.
 3. Click **Go live**, copy the link and send it to whoever will watch.
+
+### Clips
+
+In the **Clip** tab, click **Turn clips on** and press **F8** when something cool happens: the last 30 seconds become a video on your PC. You choose the length, the shortcut, the quality and the folder. It works with or without a stream running.
+
+![BlayLive Clip tab](docs/clipar.png)
 
 The app is available in English and Portuguese. Switch in the Settings tab, with no restart.
 
@@ -38,6 +44,7 @@ Always download from this page.
 
 - BlayLive has no account, no ads and no usage tracking.
 - Only what you choose is streamed, and only while you are live. The video travels through Cloudflare's network to whoever opened the link.
+- Clips stay on your PC only. With them on, the last seconds are kept in memory (long clips also use temporary files) and are erased as time goes by. They only become a video when you press the shortcut.
 - The short link stores only the code and the address of the stream, and disappears within 24 hours.
 - To remove it, delete `BlayLive.exe` and the `%LOCALAPPDATA%\BlayLive` folder.
 
@@ -63,7 +70,8 @@ As with any internet access, these services receive your IP address. See the pri
 ## What it does
 
 - **One app or the whole screen.** In app mode, only that app's sound is sent. In full screen mode, the PC's sound is sent.
-- **The Discord app is never in the sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser.
+- **Clips:** keeps the last 30 seconds, 1 minute, 5 minutes or any length you like (up to 20 minutes), of the entire screen or one window. A shortcut of one or two keys saves an MP4, even inside a game. Off by default.
+- **The Discord app is never in the stream sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser. Clips, which stay on your PC only, include Discord sound.
 - **Windows 10 and 11:** it works the same on both. On Windows 10, you need version 2004 or newer.
 - **Your way:** starts with the computer and keeps running in the taskbar arrow when closed, if you want.
 - **English or Portuguese,** switched on the spot.
@@ -101,11 +109,12 @@ Black is the one in the picture at the top. Switch any time with the dots in the
 |---|---|---|
 | Capture | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; scales and converts on the GPU, HDR screens included |
 | Video | `src/encoder.rs` | H.264 on the GPU's video chip or on the CPU (Media Foundation) |
-| Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app |
+| Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app. Clips: with Discord |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |
+| Clips | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Keeps the last seconds already compressed, watches the shortcut and saves an MP4 |
 | Updates | `src/update.rs` | Checks GitHub for a new version, downloads it, verifies the SHA-256 and replaces the `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (bundled) + our own link shortener (`servidor/`) |
-| Interface | `src/ui.rs`, `src/tray.rs`, `src/lang.rs` | egui, in English and Portuguese |
+| Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, in English and Portuguese |
 
 The link opens together with the app (about 10 seconds) and is tested over the internet before it is shown. It looks like this: `live.blay.workers.dev/29KG9F` (our own shortener, see `servidor/LEIA-ME.md`, in Portuguese). If the shortener fails, you get the full one: `words.trycloudflare.com/29KG9F`.
 
@@ -132,6 +141,7 @@ If you distribute your own version, use your own shortener: change the address i
 - The delay is never zero: the picture has to be compressed and travel over the internet. The farther away and the worse the connection, the longer it gets.
 - With Discord open **inside the browser**, its call goes into the stream along with the browser's sound.
 - Two windows of the same browser share their sound.
+- Clipping and streaming together compresses two videos at once. On a weak GPU, use a lower quality in one of them.
 - iPhone needs iOS 17.1 or newer.
 
 ## License

@@ -4,9 +4,9 @@
 
 <p align="center"><img src="docs/brasil.svg" height="14" alt=""> <b>Português</b> &nbsp;·&nbsp; <a href="README.en.md"><img src="docs/eua.svg" height="14" alt=""> English</a></p>
 
-<p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular.</p>
+<p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar o BlayLive.exe</b></a> · Windows 10 e 11 · 26 MB · grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar o BlayLive.exe</b></a> · Windows 10 e 11 · 27 MB · grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -17,6 +17,12 @@
 1. Baixe e abra o `BlayLive.exe`. É um arquivo só: não instala nada nem pede conta.
 2. Escolha **Tela inteira** ou **Aplicativo / jogo**.
 3. Clique em **Transmitir**, copie o link e mande para quem vai assistir.
+
+### Clipes
+
+Na aba **Clipar**, clique em **Ligar clipes** e aperte **F8** quando acontecer algo legal: os últimos 30 segundos viram um vídeo no seu PC. A duração, o atalho, a qualidade e a pasta são você quem escolhe. Funciona sem transmitir ou junto com a transmissão.
+
+![Aba Clipar do BlayLive](docs/clipar.png)
 
 O programa está em português e inglês. Troque na aba Configurações, sem reiniciar.
 
@@ -38,6 +44,7 @@ Baixe sempre por esta página.
 
 - O BlayLive não tem conta, anúncios nem coleta de dados de uso.
 - Só o que você escolhe é transmitido, e só enquanto a transmissão está no ar. O vídeo passa pela rede da Cloudflare até quem abriu o link.
+- Os clipes ficam só no seu PC. Com eles ligados, os últimos segundos ficam na memória (os clipes longos usam também arquivos temporários) e vão sendo apagados. Só vira vídeo quando você aperta o atalho.
 - O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
 - Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`.
 
@@ -65,7 +72,8 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 ## O que ele faz
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
-- **O programa Discord nunca vai no som.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador.
+- **Clipes:** guarda os últimos 30 segundos, 1 minuto, 5 minutos ou o tempo que você quiser (até 20 minutos), da tela inteira ou de uma janela. Um atalho de uma ou duas teclas salva em MP4, mesmo dentro de um jogo. Já vem desligado.
+- **O programa Discord nunca vai no som da transmissão.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador. Nos clipes, que ficam só no seu PC, o som do Discord vai junto.
 - **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
 - **Do seu jeito:** inicia com o computador e continua na setinha da barra de tarefas ao fechar, se você quiser.
 - **Português ou inglês,** trocado na hora.
@@ -103,11 +111,12 @@ O Preto é o da imagem lá em cima. Troque quando quiser, nas bolinhas da barra 
 |---|---|---|
 | Captura | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; redimensiona e converte na GPU, inclusive telas em HDR |
 | Vídeo | `src/encoder.rs` | H.264 pelo chip da GPU ou pelo processador (Media Foundation) |
-| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord |
+| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord. Clipes: com o Discord |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |
+| Clipes | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Guarda os últimos segundos já comprimidos, vigia o atalho e salva em MP4 |
 | Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
-| Interface | `src/ui.rs`, `src/tray.rs`, `src/lang.rs` | egui, em português e inglês |
+| Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, em português e inglês |
 
 O link abre junto com o programa (uns 10 segundos) e é testado pela internet antes de aparecer. Ele fica assim: `live.blay.workers.dev/29KG9F` (encurtador próprio, veja `servidor/LEIA-ME.md`). Se o encurtador falhar, aparece o completo: `palavras.trycloudflare.com/29KG9F`.
 
@@ -134,6 +143,7 @@ Se for distribuir a sua própria versão, use o seu encurtador: troque o endere�
 - O atraso nunca é zero: a imagem precisa ser comprimida e viajar pela internet até quem assiste. Quanto mais longe e pior a conexão, maior ele fica.
 - Com o Discord aberto **dentro do navegador**, a chamada dele vai na transmissão junto com o som do navegador.
 - Duas janelas do mesmo navegador compartilham o som.
+- Clipar e transmitir juntos comprime dois vídeos ao mesmo tempo. Em uma placa fraca, use uma qualidade menor em um deles.
 - iPhone precisa de iOS 17.1 ou mais novo.
 
 ## Licença

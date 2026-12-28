@@ -218,7 +218,7 @@ fn watch(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
     let me = std::process::id();
     let mut checked: Option<(Instant, u64)> = None;
     while !sh.stop.load(Relaxed) {
-        if sh.hub.viewers() == 0 {
+        if !sh.watched() {
             checked = None;
             *wanted.hold() = None;
         } else {
@@ -226,7 +226,7 @@ fn watch(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
             if checked.is_none_or(|(t, v)| v != version || t.elapsed() > Duration::from_secs(1)) {
                 checked = Some((Instant::now(), version));
                 let app = sh.wanted.hold().source.app_pid();
-                let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me, !NO_EXCLUDE.load(Relaxed));
+                let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me, !NO_EXCLUDE.load(Relaxed), sh.tape.is_some());
                 *wanted.hold() = Some(plan);
             }
         }
@@ -269,7 +269,7 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
     while !sh.stop.load(Relaxed) {
         guard::drill("som");
         let now = sh.clock.elapsed().as_micros() as u64 * RATE / 1_000_000;
-        if sh.hub.viewers() == 0 {
+        if !sh.watched() {
             streams.clear();
             opened = None;
             idle = true;
@@ -319,6 +319,12 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
                 .map(|v| (v.clamp(-1.0, 1.0) * 32767.0) as i16)
                 .collect();
             let _ = aac.encode(&pcm, &mut pending);
+            if let Some(t) = &sh.tape {
+                for d in pending.drain(..) {
+                    t.sound(d, (base + frames * 1024).saturating_sub(LATENCY));
+                    frames += 1;
+                }
+            }
             if !pending.is_empty() {
                 let samples: Vec<_> = pending.iter().map(|d| (&d[..], 1024, true)).collect();
                 seq += 1;
@@ -348,8 +354,8 @@ mod tests {
         ((re * re + im * im).sqrt() / pcm.len().max(1) as f64 * 2.0) as f32
     }
 
-    fn listen(app: Option<u32>, exclude: bool) -> Vec<[f32; 2]> {
-        let plan = procs::plan(&Tree::snapshot(), app, &sessions(), std::process::id(), exclude);
+    fn listen(me: u32, app: Option<u32>, exclude: bool, discord: bool) -> Vec<[f32; 2]> {
+        let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me, exclude, discord);
         let mut s: Vec<Stream> = plan.into_iter().map(|t| Stream::open(t).unwrap()).collect();
         let mut out = vec![[0.0; 2]; 24_000];
         let mut at = 0;
@@ -381,15 +387,19 @@ mod tests {
             std::fs::copy(tom, dir.join(name)).unwrap();
         }
         // O Discord de mentira também abre um "navegador", como ao clicar em um link nele.
-        let mut kids: Vec<_> = [&["jogo.exe", "440", "9"][..], &["musica.exe", "1000", "9"], &["Discord.exe", "2500", "9", "brave.exe", "1700"]]
+        let mut kids: Vec<_> = [&["jogo.exe", "440", "12"][..], &["musica.exe", "1000", "12"], &["Discord.exe", "2500", "12", "brave.exe", "1700"]]
             .iter()
             .map(|a| Command::new(dir.join(a[0])).current_dir(&dir).args(&a[1..]).spawn().unwrap())
             .collect();
+        // Quem toca não pode ser filho do "BlayLive": o som dos filhos dele fica de fora.
+        let mut blay = Command::new("cmd").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let me = blay.id();
         std::thread::sleep(Duration::from_millis(1200));
-        let app = listen(Some(kids[0].id()), true);
-        let pc = listen(None, true);
-        let each = listen(None, false);
-        let discord = listen(Some(kids[2].id()), true);
+        let app = listen(me, Some(kids[0].id()), true, false);
+        let pc = listen(me, None, true, false);
+        let each = listen(me, None, false, false);
+        let discord = listen(me, Some(kids[2].id()), true, false);
+        let clip = [listen(me, Some(kids[0].id()), true, true), listen(me, None, true, true), listen(me, None, false, true)];
         for k in &mut kids {
             let _ = k.kill();
             let _ = k.wait();
@@ -403,5 +413,26 @@ mod tests {
             assert!(pc[0] > on && pc[1] > on && pc[2] < off && pc[3] > on, "PC inteiro: {pc:?}");
         }
         assert!(discord.iter().all(|v| *v < off), "Discord: {discord:?}");
+        let clip = clip.map(|c| show(&c));
+        println!("clipe:   {clip:?}");
+        assert!(clip.iter().all(|c| c[0] > on && c[2] > on), "clipe com Discord: {clip:?}");
+        assert!(clip[0][1] < off && clip[1][1] > on && clip[2][1] > on, "clipe com Discord: {clip:?}");
+
+        // Discord que toca o som por um programa interno, dois níveis abaixo.
+        std::fs::copy(std::env::var("ComSpec").unwrap(), dir.join("Dorion.exe")).unwrap();
+        let web = dir.join("msedgewebview2.exe");
+        std::fs::copy(tom, &web).unwrap();
+        let mut deep = Command::new(dir.join("Dorion.exe")).arg("/c").arg(&web).args(["3100", "9"]).arg(&web).arg("3700").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        let deep_pid = deep.id();
+        let show = |p: Vec<[f32; 2]>| [level(&p, 3100.0), level(&p, 3700.0)];
+        let live = [listen(me, None, true, false), listen(me, None, false, false), listen(me, Some(deep_pid), true, false)].map(show);
+        let clip = [listen(me, None, true, true), listen(me, None, false, true), listen(me, Some(deep_pid), true, true)].map(show);
+        let _ = deep.wait();
+        let _ = blay.kill();
+        let _ = blay.wait();
+        println!("por dentro, live: {live:?}\npor dentro, clipe: {clip:?}");
+        assert!(live.iter().flatten().all(|v| *v < off), "Discord por dentro na live: {live:?}");
+        assert!(clip.iter().flatten().all(|v| *v > on), "Discord por dentro no clipe: {clip:?}");
     }
 }

@@ -3,15 +3,19 @@
 
 mod audio;
 mod capture;
+mod clip;
 mod encoder;
 mod engine;
 mod gfx;
 mod guard;
+mod keys;
 mod lang;
 mod mp4;
 mod news;
+mod popup;
 mod procs;
 mod server;
+mod tape;
 mod tray;
 mod tunnel;
 mod ui;
@@ -114,6 +118,24 @@ fn headless(args: &[String]) {
         device,
         cursor: true,
     };
+    // clipe=<arquivo>: grava só para um clipe, sem servidor nem link, e salva no fim.
+    if let Some(file) = get("clipe=") {
+        let secs: u32 = get("seg=").map_or(10, |s| s.parse().unwrap());
+        let keep = get("guarda=").map_or(secs, |s| s.parse().unwrap());
+        let tape = std::sync::Arc::new(tape::Tape::new(keep, get("ram=").map_or(usize::MAX, |s| s.parse().unwrap()), std::env::temp_dir().join("blaylive-teste-fita")));
+        let sh = engine::record(wanted, tape.clone());
+        for i in 0..secs {
+            std::thread::sleep(Duration::from_secs(1));
+            tape.spill();
+            let s = sh.status();
+            say(format!("{i}s guardado={:.1}s {:.0}fps enc={:.0} {} erro={:?} aviso={:?}", tape.held(), s.fps, s.encoded, s.encoder, s.error, s.notice.map(|n| n.1)));
+        }
+        let c = tape.cut().expect("nada gravado");
+        say(format!("clipe de {:.1}s: {:?}", c.secs(), c.write(std::path::Path::new(file))));
+        sh.finish();
+        std::thread::sleep(Duration::from_millis(500));
+        return;
+    }
     let public = !args.iter().any(|a| a == "local");
     let sh = engine::start(wanted.clone(), public).expect("iniciar");
     say(format!("local: {}", sh.local_url()));

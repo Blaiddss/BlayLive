@@ -6,6 +6,7 @@ use crate::guard::{self, Hold};
 use crate::server::{self, Hub};
 use crate::tunnel::{self, Tunnel};
 use crate::lang::Msg;
+use crate::tape::{Format, Tape};
 use crate::{audio, mp4, msg};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,11 @@ impl Quality {
         // 1080p60 ≈ 8 Mbps; cresce menos do que proporcionalmente.
         let k = (px / 2_073_600.0).powf(0.8) * (self.fps as f64 / 60.0).powf(0.65);
         (8_000_000.0 * k).clamp(1_000_000.0, 45_000_000.0) as u32
+    }
+
+    /// Um clipe não depende da internet: pode ser mais nítido.
+    pub fn clip_bitrate(&self) -> u32 {
+        self.bitrate() / 2 * 3
     }
 }
 
@@ -75,6 +81,8 @@ pub struct Shared {
     /// Aumenta a cada troca feita pelo usuário.
     pub version: AtomicU64,
     pub status: Mutex<Status>,
+    /// Gravando para os clipes: em vez de ir para um link, tudo fica na fita, só neste PC.
+    pub tape: Option<Arc<Tape>>,
     port: u16,
 }
 
@@ -98,6 +106,11 @@ impl Shared {
         }
     }
 
+    /// Tem alguém assistindo, ou é a gravação dos clipes?
+    pub fn watched(&self) -> bool {
+        self.tape.is_some() || self.hub.viewers() > 0
+    }
+
     pub fn finish(&self) {
         self.stop.store(true, Relaxed);
         self.hub.close();
@@ -112,22 +125,7 @@ impl Shared {
 pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, Msg> {
     let hub = Arc::new(Hub::new(tunnel::new_code(), mp4::audio_init(&AAC_CONFIG)));
     let port = server::start(hub.clone()).map_err(|e| msg!("Não consegui abrir o servidor: {e}", "Could not start the server: {e}"))?;
-    let sh = Arc::new(Shared {
-        hub,
-        clock: Instant::now(),
-        stop: AtomicBool::new(false),
-        wanted: Mutex::new(wanted),
-        version: AtomicU64::new(1),
-        status: Mutex::new(Status {
-            step: msg!("Preparando", "Getting ready"),
-            ..Default::default()
-        }),
-        port,
-    });
-    let s = sh.clone();
-    guard::spawn("vídeo", move || keep_video(&s));
-    let s = sh.clone();
-    guard::spawn("som", move || audio::run(s));
+    let sh = run(hub, wanted, None, port);
     if public {
         let s = sh.clone();
         guard::spawn("link", move || {
@@ -139,6 +137,33 @@ pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, Msg> {
         sh.status.hold().link = Some(sh.local_url());
     }
     Ok(sh)
+}
+
+/// Grava para os clipes: a mesma captura da transmissão, sem servidor, sem link e sem internet.
+pub fn record(wanted: Wanted, tape: Arc<Tape>) -> Arc<Shared> {
+    run(Arc::new(Hub::new(String::new(), vec![])), wanted, Some(tape), 0)
+}
+
+fn run(hub: Hub2, wanted: Wanted, tape: Option<Arc<Tape>>, port: u16) -> Arc<Shared> {
+    let (video, sound) = if tape.is_some() { ("vídeo do clipe", "som do clipe") } else { ("vídeo", "som") };
+    let sh = Arc::new(Shared {
+        hub,
+        clock: Instant::now(),
+        stop: AtomicBool::new(false),
+        wanted: Mutex::new(wanted),
+        version: AtomicU64::new(1),
+        status: Mutex::new(Status {
+            step: msg!("Preparando", "Getting ready"),
+            ..Default::default()
+        }),
+        tape,
+        port,
+    });
+    let s = sh.clone();
+    guard::spawn(video, move || keep_video(&s));
+    let s = sh.clone();
+    guard::spawn(sound, move || audio::run(s));
+    sh
 }
 
 /// O túnel abre junto com o programa e fica até fechar: um endereço novo leva uns 15
@@ -269,6 +294,9 @@ impl Drop for Pacer {
 /// isso, com um jogo cobrindo o BlayLive, o driver da placa cai pela metade dos quadros.
 struct FullSpeed;
 
+/// Quem está usando: a transmissão e os clipes podem rodar juntos.
+static FAST: Mutex<u32> = Mutex::new(0);
+
 impl FullSpeed {
     fn throttle(off: bool) {
         let what = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
@@ -288,6 +316,8 @@ impl FullSpeed {
     }
 
     fn new() -> Self {
+        let mut n = FAST.hold();
+        *n += 1;
         Self::throttle(true);
         unsafe { windows::Win32::Media::timeBeginPeriod(1) };
         Self
@@ -297,7 +327,11 @@ impl FullSpeed {
 impl Drop for FullSpeed {
     fn drop(&mut self) {
         unsafe { windows::Win32::Media::timeEndPeriod(1) };
-        Self::throttle(false);
+        let mut n = FAST.hold();
+        *n -= 1;
+        if *n == 0 {
+            Self::throttle(false);
+        }
     }
 }
 
@@ -398,11 +432,12 @@ impl Pipeline {
         let mut last = String::new();
         for (i, (hw, fps)) in tries.into_iter().enumerate() {
             let quality = Quality { fps, ..q };
+            let bitrate = if sh.tape.is_some() { quality.clip_bitrate() } else { quality.bitrate() };
             let cfg = VideoConfig {
                 width: q.width,
                 height: q.height,
                 fps,
-                bitrate: quality.bitrate(),
+                bitrate,
             };
             match Encoder::new(&gpu, hw, cfg) {
                 Ok(enc) => {
@@ -470,7 +505,9 @@ fn keep_video(sh: &Shared) {
             sh.status.hold().error = Some(msg!("A captura de vídeo parou: {e}", "Video capture stopped: {e}"));
             return;
         }
-        sh.notice(msg!("A captura falhou e está recomeçando. O link é o mesmo.", "The capture failed and is restarting. The link is the same."));
+        if sh.tape.is_none() {
+            sh.notice(msg!("A captura falhou e está recomeçando. O link é o mesmo.", "The capture failed and is restarting. The link is the same."));
+        }
         std::thread::sleep(Duration::from_millis(500 * tries.min(6)));
     }
 }
@@ -551,7 +588,7 @@ fn video(sh: &Shared) -> Result<(), String> {
         }
 
         // Sem ninguém assistindo, solta a captura: o Windows para de copiar a tela.
-        let alone = sh.hub.viewers() == 0;
+        let alone = !sh.watched();
         if !alone {
             if watched.elapsed() > ALONE {
                 back = Instant::now();
@@ -675,6 +712,9 @@ fn video(sh: &Shared) -> Result<(), String> {
                 let header = (pipe.enc.sps.clone(), pipe.enc.pps.clone());
                 if p.key && header != sent_header && header.0.len() > 4 {
                     let q = pipe.quality;
+                    if let Some(t) = &sh.tape {
+                        t.format(Format { size: (q.width, q.height), fps: pipe.fps, sps: header.0.clone(), pps: header.1.clone() });
+                    }
                     sh.hub.set_video(
                         format!(
                             r#"{{"t":"cfg","codec":"{}","w":{},"h":{},"fps":{}}}"#,
@@ -693,6 +733,10 @@ fn video(sh: &Shared) -> Result<(), String> {
                 // Sai na hora, sem esperar o quadro seguinte para saber a duração exata. A folga
                 // evita buracos quando um quadro atrasa; o próximo corta o que sobrar.
                 let time = p.pts * 9 / 100;
+                if let Some(t) = &sh.tape {
+                    t.image(&p.data, p.key, time);
+                    continue;
+                }
                 seq += 1;
                 let frag = mp4::fragment(seq, time, &[(&p.data, STILL.max(135_000 / pipe.fps), p.key)]);
                 sh.hub.send_video(frag, p.key, time);
@@ -719,7 +763,7 @@ fn video(sh: &Shared) -> Result<(), String> {
                     None => pacer.sleep(nap),
                 }
                 if !busy {
-                    if sh.stop.load(Relaxed) || sh.hub.viewers() == 0 {
+                    if sh.stop.load(Relaxed) || !sh.watched() {
                         break;
                     }
                     continue;
