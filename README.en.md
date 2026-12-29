@@ -8,7 +8,7 @@
 
 <p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 27 MB<br><a href="../../releases/download/android-v1.8.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 10 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
-![BlayLive window](docs/tela.png)
+![BlayLive window](docs/tela-en.png)
 
 <sub>Illustrative image. Minecraft is a trademark of Microsoft; BlayLive is not affiliated with it.</sub>
 
@@ -22,7 +22,7 @@
 
 In the **Clip** tab, click **Turn clips on** and press **F8** when something cool happens: the last 30 seconds become a video on your PC. You choose the length, the shortcut, the quality and the folder. It works with or without a stream running.
 
-![BlayLive Clip tab](docs/clipar.png)
+![BlayLive Clip tab](docs/clipar-en.png)
 
 The app is available in English and Portuguese. Switch in the Settings tab, with no restart.
 
@@ -30,7 +30,7 @@ The app is available in English and Portuguese. Switch in the Settings tab, with
 
 ## On your phone (Android)
 
-![BlayLive on a phone: Stream, Clip and Settings](docs/celular.png)
+![BlayLive on a phone: Stream, Clip and Settings](docs/celular-en.png)
 
 1. Download `BlayLive.apk` and tap it. Android asks you to allow **installing unknown apps**, because it does not come from the store.
 2. Tap **Go live** to get the link, or **Turn clips on**.
@@ -116,12 +116,12 @@ Black is the one in the picture at the top. Switch any time with the dots in the
 
 <table>
   <tr>
-    <td align="center"><img src="docs/tema-vermelho.jpg" alt="Theme: Red"><br><b>Red</b></td>
-    <td align="center"><img src="docs/tema-azul.jpg" alt="Theme: Dark blue"><br><b>Dark blue</b></td>
+    <td align="center"><img src="docs/tema-vermelho-en.jpg" alt="Theme: Red"><br><b>Red</b></td>
+    <td align="center"><img src="docs/tema-azul-en.jpg" alt="Theme: Dark blue"><br><b>Dark blue</b></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/tema-roxo.jpg" alt="Theme: Purple"><br><b>Purple</b></td>
-    <td align="center"><img src="docs/tema-verde.jpg" alt="Theme: Forest green"><br><b>Forest green</b></td>
+    <td align="center"><img src="docs/tema-roxo-en.jpg" alt="Theme: Purple"><br><b>Purple</b></td>
+    <td align="center"><img src="docs/tema-verde-en.jpg" alt="Theme: Forest green"><br><b>Forest green</b></td>
   </tr>
 </table>
 
