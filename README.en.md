@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 27 MB<br><a href="../../releases/download/android-v1.8.0/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 10 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 27 MB<br><a href="../../releases/download/android-v1.8.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 10 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela.png)
 
@@ -38,6 +38,8 @@ The link, the clips, the quality, the five themes and both languages work as on 
 
 - **Discord sound:** never in the stream, as on the PC. Clips do not include call voices either, because Android does not let any app record them.
 - **One app only:** needs Android 14 or newer. Before that, the entire screen is shown.
+- **Volume at zero:** clips have no sound, because Android would hand over even what nobody is hearing. To record it anyway, turn on **Record sound with the volume at zero** in the Clip tab.
+- **Updates:** when a new version is out, a button shows up inside the app.
 - **Quality:** up to 1440p, never larger than the phone screen.
 - **Rotating the phone** restarts the clip buffer.
 - **New versions:** the app does not tell you. Download it here and install it over the old one.

@@ -89,7 +89,7 @@ public final class Servico extends Service {
         o.put("live", live).put("clipe", clipe).put("capturando", eu != null && eu.projecao != null).put("passo", passo).put("link", link).put("erro", erro);
         o.put("recado", agora - recadoEm < 6000 ? recado : "").put("desde", desde).put("agora", agora);
         o.put("fps", Math.round(fps)).put("mbps", Math.round(mbps * 10) / 10.0).put("assistindo", live ? Nucleo.assistindo() : 0);
-        o.put("tem", clipe ? Math.floor(Nucleo.fitaTem()) : 0).put("salvando", salvando);
+        o.put("tem", clipe ? Math.floor(Nucleo.fitaTem()) : 0).put("salvando", salvando).put("semVolume", clipe && Som.semVolume());
         o.put("salvo", agora - ultimoEm < 6000 ? ultimo : "").put("salvoErro", agora - ultimoEm < 6000 ? ultimoErro : "").put("temClipe", ultimoArquivo != null);
         return o;
     }

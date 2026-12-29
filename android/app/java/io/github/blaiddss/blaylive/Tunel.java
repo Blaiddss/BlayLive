@@ -110,7 +110,7 @@ final class Tunel {
         return s.toString();
     }
 
-    private static String pedir(String metodo, String url, String aceita, String corpo, int segundos) throws IOException {
+    static String pedir(String metodo, String url, String aceita, String corpo, int segundos) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(segundos * 1000);

@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         naTela(true);
+        Atualizar.olhar();
         v.removeCallbacks(guardarLink);
         new Thread(() -> { try { Tunel.garantir(Nucleo.porta(), p -> {}, () -> !aberta && !Servico.live); } catch (Exception e) { Nucleo.anotar("preparar link: " + e.getMessage()); } }, "preparar link").start();
     }
@@ -130,10 +131,11 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject o = Servico.estado();
                 for (String k : new String[]{"live_preset", "clipe_preset", "live_res", "clipe_res", "clipe_aviso"}) o.put(k, Blay.num(k, 1));
-                for (String k : new String[]{"tema", "clipe_tempo", "app", "cpu", "botao"}) o.put(k, Blay.num(k, 0));
+                for (String k : new String[]{"tema", "clipe_tempo", "app", "cpu", "botao", "clipe_mudo"}) o.put(k, Blay.num(k, 0));
                 for (String k : new String[]{"live_fps", "clipe_fps"}) o.put(k, Blay.num(k, 60));
                 o.put("clipe_segundos", Blay.num("clipe_segundos", 120)).put("segundos", Blay.segundos()).put("ingles", Blay.ingles());
-                o.put("android", Build.VERSION.SDK_INT).put("podeBotao", Settings.canDrawOverlays(MainActivity.this)).put("versao", getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+                o.put("android", Build.VERSION.SDK_INT).put("podeBotao", Settings.canDrawOverlays(MainActivity.this)).put("versao", Atualizar.versao());
+                o.put("nova", Atualizar.nova).put("baixando", Atualizar.feito).put("novaErro", Atualizar.erro);
                 String p = Blay.texto("clipe_pasta", "");
                 o.put("pasta", p.isEmpty() ? "" : DocumentsContract.getTreeDocumentId(Uri.parse(p)).replaceFirst("^primary:", ""));
                 android.graphics.Point t = new android.graphics.Point();
@@ -146,7 +148,7 @@ public final class MainActivity extends Activity {
         @SuppressWarnings("deprecation") private android.view.Display getDisplay0() { return getWindowManager().getDefaultDisplay(); }
 
         @JavascriptInterface public void guardar(String k, int n) {
-            if (!k.matches("(live|clipe)_(preset|res|fps)|clipe_(tempo|segundos|aviso)|tema|ingles|app|cpu|botao")) return;
+            if (!k.matches("(live|clipe)_(preset|res|fps)|clipe_(tempo|segundos|aviso|mudo)|tema|ingles|app|cpu|botao")) return;
             Blay.guardar(k, n);
             runOnUiThread(() -> {
                 if (Servico.eu != null) Servico.mandar(MainActivity.this, Servico.APLICAR, 0);
@@ -166,6 +168,7 @@ public final class MainActivity extends Activity {
                     case "mandar": abrir(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link()), null)); break;
                     case "pasta": try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PASTA); } catch (RuntimeException e) { Nucleo.anotar("pasta: " + e); } break;
                     case "galeria": Blay.guardar("clipe_pasta", ""); break;
+                    case "atualizar": if (!Servico.live && !Servico.clipe) Atualizar.baixar(); break;
                     case "ver": if (Servico.ultimoClipe() != null) abrir(new Intent(Intent.ACTION_VIEW).setDataAndType(Servico.ultimoClipe(), "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); break;
                     default:
                 }

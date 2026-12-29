@@ -31,3 +31,7 @@ rustup target add aarch64-linux-android
 ```
 
 Na primeira vez, o script cria a chave que assina o APK em `ferramentas-android\chave`. Guarde essa pasta e não publique: sem ela, uma versão nova não instala por cima da antiga.
+
+## Publicar
+
+O botão Atualizar do aplicativo lê `docs/android.txt`: a versão e o SHA-256 do APK dela, em uma linha. Publique primeiro o APK no lançamento `android-vVERSÃO` e só depois mude esse arquivo.

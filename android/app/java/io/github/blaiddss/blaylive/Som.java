@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.MediaCodec;
@@ -30,6 +31,12 @@ final class Som extends Thread {
     private volatile Set<Integer> fora = new HashSet<>();
     /** O Discord foi instalado (ou trocou de número) no meio da transmissão. */
     private volatile boolean mudou;
+    /** O Android entrega até o som que ninguém ouve: com o volume no zero, o clipe fica em silêncio. */
+    private volatile boolean mudo;
+
+    static boolean semVolume() {
+        return Blay.num("clipe_mudo", 0) == 0 && Blay.eu.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
+    }
 
     private static Set<Integer> discord() {
         Set<Integer> u = new HashSet<>();
@@ -40,15 +47,17 @@ final class Som extends Thread {
     Som(MediaProjection projecao, int saida, long base) {
         super(saida == Nucleo.LIVE ? "som" : "som do clipe");
         this.projecao = projecao; this.saida = saida; this.base = base;
+        mudo = saida == Nucleo.CLIPE && semVolume();
         start();
-        // Perguntar ao Android por cada aplicativo demora: fica fora da linha que lê o som.
-        if (saida == Nucleo.LIVE) new Thread(this::vigiar, "vigia do som").start();
+        // Perguntar ao Android demora: fica fora da linha que lê o som.
+        new Thread(this::vigiar, "vigia do som").start();
     }
 
     private void vigiar() {
         while (!fim) {
-            try { sleep(1000); } catch (InterruptedException e) { return; }
-            if (!discord().equals(fora)) mudou = true;
+            try { sleep(saida == Nucleo.LIVE ? 1000 : 200); } catch (InterruptedException e) { return; }
+            if (saida == Nucleo.CLIPE) mudo = semVolume();
+            else if (!discord().equals(fora)) mudou = true;
         }
     }
 
@@ -157,7 +166,8 @@ final class Som extends Thread {
             d.clear();
             blocos = Math.min(blocos, d.capacity() / BYTES);
             pcm.position(0).limit(blocos * BYTES);
-            d.put(pcm);
+            if (mudo) while (pcm.hasRemaining()) { pcm.getInt(); d.putInt(0); }
+            else d.put(pcm);
             aac.queueInputBuffer(i, 0, blocos * BYTES, conta * 1_000_000 / TAXA, 0);
             for (int k = 0; k < blocos; k++) instantes.add(conta + k * BLOCO);
         }

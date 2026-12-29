@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.8.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.8.1/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -38,6 +38,8 @@ O link, os clipes, a qualidade, os cinco temas e os dois idiomas são como no PC
 
 - **Som do Discord:** nunca vai na transmissão, como no PC. Nos clipes, a voz das ligações também não entra, porque o Android não deixa nenhum aplicativo gravar.
 - **Só um aplicativo:** precisa do Android 14 ou mais novo. Antes disso, vai a tela inteira.
+- **Volume no zero:** o clipe sai sem som, porque o Android entregaria até o que ninguém está ouvindo. Para gravar mesmo assim, ligue **Gravar som com o volume no zero** na aba Clipar.
+- **Atualizar:** quando sai versão nova, aparece um botão dentro do aplicativo.
 - **Qualidade:** até 1440p, sem passar do tamanho da tela do celular.
 - **Girar o celular** recomeça a contagem do clipe.
 - **Versão nova:** o aplicativo não avisa. Baixe por aqui e instale por cima.
