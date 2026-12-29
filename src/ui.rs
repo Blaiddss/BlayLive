@@ -226,6 +226,9 @@ pub fn run() -> Result<(), String> {
     clip::apply(&clip::Config::load(&saved));
     // Ligando o PC, com a opção da setinha, a janela nem aparece.
     let mut hide = tray::KEEP.load(Relaxed) && std::env::args().any(|a| a == tray::AT_BOOT);
+    if hide {
+        engine::prepare();
+    }
     let mut falls = 0;
     let r = loop {
         if hide && !tray::wait() {

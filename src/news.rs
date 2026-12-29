@@ -15,6 +15,13 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 9, 2],
+        news: &[(
+            "O BlayLive na setinha já vai preparando o link antes de você transmitir. Em Configurações, ligue Iniciar com o computador e Continuar aberto ao fechar.",
+            "BlayLive in the taskbar arrow now prepares the link before you stream. In Settings, turn on Start with the computer and Keep running when closed.",
+        )],
+    },
+    Release {
         version: [1, 9, 1],
         news: &[
             (

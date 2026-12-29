@@ -69,7 +69,7 @@ Always download from this page.
 - Clips stay on your PC only. With them on, the last seconds are kept in memory (long clips also use temporary files) and are erased as time goes by. They only become a video when you press the shortcut.
 - The microphone only opens with clips on and after you pick one. Your voice stays in the clips only.
 - The short link stores only the code and the address of the stream, and disappears within 24 hours.
-- The tunnel address is saved on your device and used again next time. The code changes with every stream, and the old one stops working.
+- The tunnel address is saved on your device and used again if you reopen the app within a few minutes. The code changes with every stream, and the old one stops working.
 - To remove it, delete `BlayLive.exe` and the `%LOCALAPPDATA%\BlayLive` folder. On Android, uninstall it like any app.
 
 Who the app talks to over the internet:
@@ -167,7 +167,7 @@ To build the APK, see [`android/LEIA-ME.md`](android/LEIA-ME.md) (in Portuguese)
 
 ## Known limits
 
-- On the first stream, the link shows up right away, but Cloudflare can take a few minutes to publish the address. Whoever opens it before that waits on a page that joins by itself. After that, the address is used again.
+- The link shows up right away, but Cloudflare can take a few minutes to publish the address. Whoever opens it before that waits on a page that joins by itself. While BlayLive is open, the address stays ready; closed for more than about 10 minutes, Cloudflare deletes it and the wait comes back. On a PC, turn on **Start with the computer** and **Keep running when closed** to avoid this.
 - Cloudflare's free tunnel (no account) is meant for testing: it has no uptime guarantee and has usage limits. To distribute the app to a lot of people, use your own domain and server: only `src/tunnel.rs` has to change.
 - The streamer sends the video to each viewer: upload speed limits how many people can watch (1080p60 uses about 8 Mbps per person).
 - The delay is never zero: the picture has to be compressed and travel over the internet. The farther away and the worse the connection, the longer it gets.

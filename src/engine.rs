@@ -205,31 +205,59 @@ fn open_tunnel(slot: &mut Option<Tunnel>, port: u16, step: &dyn Fn(Msg)) -> Resu
     Ok(())
 }
 
-/// Chamado quando o programa abre.
+/// Chamado quando o programa abre, mesmo escondido na setinha: prepara o link e o mantém pronto.
+/// Com o PC dormindo ou sem internet por uns 10 minutos, a Cloudflare apaga o endereço; aqui ele é
+/// trocado antes de alguém precisar.
 pub fn prepare() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         guard::spawn("túnel", || {
             let Ok(port) = server::port() else { return };
-            let _ = open_tunnel(&mut TUNNEL.hold(), port, &|_| {});
-            let since = Instant::now();
-            // Solta o túnel entre uma pergunta e outra: transmitir não espera por isto.
-            while since.elapsed() < PATIENCE {
-                match TUNNEL.hold().as_mut() {
-                    Some(t) if !t.ready => {
-                        if !t.alive() {
-                            return;
-                        }
-                        let _ = t.check();
+            let (mut since, mut bad, mut failed) = (Instant::now(), 0, 0);
+            loop {
+                // Solta o túnel entre uma conferida e outra: transmitir não espera por isto. Com uma
+                // transmissão no ar, quem cuida dele é ela, e aqui só espera.
+                let rest = {
+                    let mut slot = TUNNEL.hold();
+                    if slot.as_mut().is_some_and(|t| !t.alive()) {
+                        *slot = None;
                     }
-                    _ => return,
-                }
-                std::thread::sleep(ASK);
+                    match slot.as_mut() {
+                        Some(t) => {
+                            if t.check().is_ok() {
+                                bad = 0;
+                                Duration::from_secs(120)
+                            } else if t.ready {
+                                bad += 1;
+                                if bad >= 4 {
+                                    (*slot, bad) = (None, 0);
+                                }
+                                Duration::from_secs(15)
+                            } else {
+                                if since.elapsed() > PATIENCE {
+                                    t.forget();
+                                    *slot = None;
+                                }
+                                ASK
+                            }
+                        }
+                        None => {
+                            since = Instant::now();
+                            if open_tunnel(&mut slot, port, &|_| {}).is_ok() {
+                                failed = 0;
+                                ASK
+                            } else {
+                                failed = (failed + 1).min(5);
+                                Duration::from_secs(20 << failed)
+                            }
+                        }
+                    }
+                };
+                std::thread::sleep(rest);
             }
         });
     });
 }
-
 /// Mostra o link curto assim que ele existe. Se o endereço do túnel ainda não estiver na internet,
 /// quem abrir o link espera em uma página que entra sozinha (`servidor/worker.js`).
 fn link(sh: &Shared) {
