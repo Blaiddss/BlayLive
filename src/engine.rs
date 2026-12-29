@@ -66,6 +66,8 @@ pub struct Status {
     pub link: Option<String>,
     /// O endereço completo, sem o encurtador: é por ele que o Discord busca a prévia.
     pub direct: Option<String>,
+    /// O link já pode ser enviado, mas quem abrir ainda espera o endereço existir na internet.
+    pub opening: bool,
     pub error: Option<Msg>,
     pub notice: Option<(Instant, Msg)>,
     pub fps: f32,
@@ -170,34 +172,37 @@ fn run(hub: Hub2, wanted: Wanted, tape: Option<Arc<Tape>>, port: u16) -> Arc<Sha
     sh
 }
 
-/// O túnel abre junto com o programa e fica até fechar: um endereço novo leva uns 15
-/// segundos para funcionar, e assim a espera corre enquanto o usuário escolhe o que
-/// transmitir. Parado, ele não usa processador.
+/// O túnel abre junto com o programa e fica até fechar: assim a espera pelo endereço corre
+/// enquanto o usuário escolhe o que transmitir. Parado, ele não usa processador.
 static TUNNEL: Mutex<Option<Tunnel>> = Mutex::new(None);
 
-/// Garante um túnel aberto e conferido pela internet.
-fn open_tunnel(
-    slot: &mut Option<Tunnel>,
-    port: u16,
-    step: &dyn Fn(Msg),
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(), Msg> {
+/// De quanto em quanto tempo pergunta se o endereço novo já existe, e até quando.
+const ASK: Duration = Duration::from_secs(2);
+const PATIENCE: Duration = Duration::from_secs(40 * 60);
+
+/// Garante um túnel aberto. O endereço dele pode ainda não existir na internet.
+fn open_tunnel(slot: &mut Option<Tunnel>, port: u16, step: &dyn Fn(Msg)) -> Result<(), Msg> {
+    if let Some(t) = slot.as_mut().filter(|t| t.ready) {
+        // Já funcionou antes: confere se continua de pé (o PC pode ter dormido).
+        step(msg!("Testando o link", "Testing the link"));
+        let since = Instant::now();
+        while t.alive() {
+            if t.check().is_ok() {
+                return Ok(());
+            }
+            if since.elapsed() > Duration::from_secs(30) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        *slot = None;
+    }
     if slot.as_mut().is_none_or(|t| !t.alive()) {
         step(msg!("Criando o link", "Creating the link"));
         *slot = None;
         *slot = Some(Tunnel::open(port)?);
     }
-    let tunnel = slot.as_mut().unwrap();
-    step(if tunnel.ready {
-        msg!("Testando o link", "Testing the link")
-    } else {
-        msg!("Liberando o link", "Activating the link")
-    });
-    let r = tunnel.verify(cancelled);
-    if r.is_err() && !cancelled() {
-        *slot = None;
-    }
-    r
+    Ok(())
 }
 
 /// Chamado quando o programa abre.
@@ -205,62 +210,95 @@ pub fn prepare() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         guard::spawn("túnel", || {
-        if let Ok(port) = server::port() {
-            let mut slot = TUNNEL.hold();
-            let _ = open_tunnel(&mut slot, port, &|_| {}, &|| false);
-        }
+            let Ok(port) = server::port() else { return };
+            let _ = open_tunnel(&mut TUNNEL.hold(), port, &|_| {});
+            let since = Instant::now();
+            // Solta o túnel entre uma pergunta e outra: transmitir não espera por isto.
+            while since.elapsed() < PATIENCE {
+                match TUNNEL.hold().as_mut() {
+                    Some(t) if !t.ready => {
+                        if !t.alive() {
+                            return;
+                        }
+                        let _ = t.check();
+                    }
+                    _ => return,
+                }
+                std::thread::sleep(ASK);
+            }
         });
     });
 }
 
-/// Confere se o link abre de verdade pela internet e só então mostra ao usuário.
+/// Mostra o link curto assim que ele existe. Se o endereço do túnel ainda não estiver na internet,
+/// quem abrir o link espera em uma página que entra sozinha (`servidor/worker.js`).
 fn link(sh: &Shared) {
     let step = |t: Msg| sh.status.hold().step = t;
     let stopped = || sh.stop.load(Relaxed);
-    step(msg!("Liberando o link", "Activating the link"));
+    step(msg!("Criando o link", "Creating the link"));
     let mut slot = TUNNEL.hold();
-    let mut last = Msg::default();
-    for _ in 0..3 {
+    let mut tries = 0;
+    while let Err(last) = open_tunnel(&mut slot, sh.port, &step) {
+        tries += 1;
         if stopped() {
             return;
         }
-        if let Err(e) = open_tunnel(&mut slot, sh.port, &step, &stopped) {
-            last = e;
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
+        if tries == 3 {
+            sh.status.hold().error = Some(msg!("Não consegui criar o link: {last}", "Could not create the link: {last}"));
+            return;
         }
-        let tunnel = slot.as_mut().unwrap();
-        let long = format!("{}/{}", tunnel.url, sh.hub.code);
-        let direct = long.clone();
-        let link = match tunnel::shorten(&long, &sh.hub.code) {
-            Ok(short) => short.unwrap_or(long),
-            Err(_) => {
-                sh.notice(msg!(
-                    "O encurtador não respondeu, então desta vez o link é o completo.",
-                    "The link shortener did not answer, so this time you get the full link."
-                ));
-                long
-            }
-        };
-        {
-            let mut st = sh.status.hold();
-            (st.link, st.direct) = (Some(link), Some(direct));
-        }
-        while !stopped() {
-            if !tunnel.alive() {
-                sh.status.hold().error =
-                    Some(msg!("O link caiu. Pare e comece de novo para gerar outro.", "The link went down. Stop and start again to get a new one."));
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if stopped() {
         return;
     }
-    if !stopped() {
-        sh.status.hold().error = Some(msg!("Não consegui criar o link: {last}", "Could not create the link: {last}"));
+    let tunnel = slot.as_mut().unwrap();
+    let long = format!("{}/{}", tunnel.url, sh.hub.code);
+    let short = tunnel::shorten(&long, &sh.hub.code).unwrap_or_else(|_| {
+        sh.notice(msg!(
+            "O encurtador não respondeu, então desta vez o link é o completo.",
+            "The link shortener did not answer, so this time you get the full link."
+        ));
+        None
+    });
+    let since = Instant::now();
+    let mut asked: Option<Instant> = None;
+    let mut open = tunnel.ready;
+    {
+        let mut st = sh.status.hold();
+        st.step = msg!("Liberando o link, pode levar minutos", "Activating the link, it can take minutes");
+        // O completo só serve depois que o endereço existe: antes disso, daria erro para quem abre.
+        st.link = short.clone().or_else(|| open.then(|| long.clone()));
+        st.direct = open.then(|| long.clone());
+        st.opening = !open;
     }
-}
-/// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
+    while !stopped() {
+        if !tunnel.alive() {
+            let mut st = sh.status.hold();
+            st.opening = false;
+            st.error = Some(msg!("O link caiu. Pare e comece de novo para gerar outro.", "The link went down. Stop and start again to get a new one."));
+            return;
+        }
+        if !open && asked.is_none_or(|t| t.elapsed() > ASK) {
+            open = tunnel.check().is_ok();
+            asked = Some(Instant::now());
+            let mut st = sh.status.hold();
+            if open {
+                st.link = Some(short.clone().unwrap_or_else(|| long.clone()));
+                st.direct = Some(long.clone());
+                st.opening = false;
+            } else if since.elapsed() > PATIENCE {
+                (st.link, st.opening) = (None, false);
+                st.error = Some(msg!("O endereço do link não ficou pronto. Pare e comece de novo.", "The link address never got ready. Stop and start again."));
+                drop(st);
+                tunnel.forget();
+                *slot = None;
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}/// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
 struct Pacer(HANDLE);
 
 impl Pacer {

@@ -15,6 +15,19 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 9, 1],
+        news: &[
+            (
+                "Corrigido: o link voltou a aparecer. Ele não aparecia porque o serviço que cria os endereços está demorando.",
+                "Fixed: the link shows up again. It was missing because the service that creates the addresses is slow.",
+            ),
+            (
+                "Agora você recebe o link na hora. Quem abrir antes de ele ficar pronto espera em uma página que entra sozinha.",
+                "You now get the link right away. Whoever opens it before it is ready waits on a page that joins by itself.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 9, 0],
         news: &[
             (

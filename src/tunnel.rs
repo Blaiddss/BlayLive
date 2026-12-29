@@ -20,6 +20,15 @@ pub struct Tunnel {
     pub url: String,
     /// Já foi visto funcionando pela internet.
     pub ready: bool,
+    born: Instant,
+    saved: Option<Saved>,
+}
+
+fn busy() -> Msg {
+    msg!(
+        "o serviço de link está com limite de uso agora; tente de novo em alguns minutos",
+        "the link service is over its usage limit right now; try again in a few minutes"
+    )
 }
 
 unsafe impl Send for Tunnel {}
@@ -66,20 +75,135 @@ fn unpack() -> Result<PathBuf, String> {
     Ok(exe)
 }
 
+/// O endereço deste PC. A Cloudflare pode levar minutos para publicar um novo (dezembro de 2026),
+/// então ele fica guardado e volta na próxima vez que o programa abrir, já pronto. O que muda a
+/// cada transmissão é o código, conferido em `server.rs`.
+struct Saved {
+    file: PathBuf,
+    host: String,
+    id: String,
+    /// Segundos desde 1970 em que foi criado.
+    born: u64,
+    /// Enquanto está aberto, outro BlayLive não usa o mesmo endereço.
+    _lock: std::fs::File,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Valor de texto em um JSON simples, sem aspas dentro.
+fn field(json: &str, key: &str) -> Option<String> {
+    let v = json.split_once(&format!("\"{key}\":\""))?.1.split_once('"')?.0;
+    (!v.is_empty()).then(|| v.replace("\\/", "/"))
+}
+
+impl Saved {
+    /// O guardado ou, se não houver, um novo. `None` = outro BlayLive está usando.
+    fn load() -> Result<Option<Self>, String> {
+        use std::io::{Read, Seek, Write};
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = PathBuf::from(std::env::var("LOCALAPPDATA").map_err(|e| e.to_string())?).join("BlayLive").join("tunel.json");
+        const SHARE_READ: u32 = 1;
+        let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(SHARE_READ).open(&file) else {
+            return Ok(None);
+        };
+        let mut text = String::new();
+        let _ = f.read_to_string(&mut text);
+        if field(&text, "Host").is_none() {
+            text = Self::create()?;
+            f.set_len(0).and_then(|_| f.rewind()).and_then(|_| f.write_all(text.as_bytes())).map_err(|e| e.to_string())?;
+        }
+        let get = |k| field(&text, k).ok_or_else(|| "resposta inesperada".to_string());
+        let (host, id) = (get("Host")?, get("TunnelID")?);
+        Ok(Some(Self { file, host, id, born: get("Born")?.parse().unwrap_or(0), _lock: f }))
+    }
+
+    /// Pede um endereço à Cloudflare, no formato que o cloudflared lê.
+    fn create() -> Result<String, String> {
+        let r = agent(35)
+            .post("https://api.trycloudflare.com/tunnel")
+            .send_empty()
+            .and_then(|mut r| r.body_mut().read_to_string())
+            .map_err(|e| e.to_string())?;
+        let get = |k| field(&r, k).ok_or_else(|| "resposta inesperada".to_string());
+        let host = get("hostname")?;
+        if !host.ends_with(".trycloudflare.com") {
+            return Err("resposta inesperada".into());
+        }
+        Ok(format!(
+            r#"{{"AccountTag":"{}","TunnelSecret":"{}","TunnelID":"{}","Host":"{host}","Born":"{}"}}"#,
+            get("account_tag")?,
+            get("secret")?,
+            get("id")?,
+            now()
+        ))
+    }
+
+    /// Não serve mais: da próxima vez, pede outro.
+    fn forget(&self) {
+        let _ = self._lock.set_len(0);
+    }
+}
+
 impl Tunnel {
     pub fn open(port: u16) -> Result<Self, Msg> {
         let exe = unpack()?;
-        let mut child = Command::new(&exe)
-            .args(["tunnel", "--no-autoupdate", "--config"])
-            .arg(exe.with_file_name("tunnel.yml"))
-            .args(["--url", &format!("http://127.0.0.1:{port}")])
+        for _ in 0..2 {
+            match Saved::load() {
+                Ok(Some(s)) => {
+                    // Um endereço que já existiu responde em segundos; se sumiu, troca por outro.
+                    let fresh = now().saturating_sub(s.born) < 3600;
+                    let file = s.file.clone();
+                    let mut t = match Self::launch(&exe, port, Some(s)) {
+                        Ok(t) => t,
+                        // Endereço esquecido: pede outro. Qualquer outra falha é da internet.
+                        Err(_) if std::fs::metadata(&file).is_ok_and(|m| m.len() == 0) => continue,
+                        Err(e) => return Err(e),
+                    };
+                    let since = Instant::now();
+                    while !fresh && !t.ready && t.alive() && since.elapsed() < Duration::from_secs(12) {
+                        if t.check().is_err() {
+                            std::thread::sleep(Duration::from_millis(600));
+                        }
+                    }
+                    if fresh || t.ready {
+                        return Ok(t);
+                    }
+                    t.forget();
+                }
+                Err(e) if e.contains("429") => return Err(busy()),
+                _ => break,
+            }
+        }
+        // Do jeito de sempre: o próprio cloudflared pede um endereço, que vale só desta vez.
+        Self::launch(&exe, port, None)
+    }
+
+    /// Esquece o endereço guardado, porque ele parou de funcionar.
+    pub fn forget(&self) {
+        if let Some(s) = &self.saved {
+            s.forget();
+        }
+    }
+
+    fn launch(exe: &std::path::Path, port: u16, saved: Option<Saved>) -> Result<Self, Msg> {
+        let mut cmd = Command::new(exe);
+        cmd.args(["tunnel", "--no-autoupdate", "--config"]).arg(exe.with_file_name("tunnel.yml"));
+        if let Some(s) = &saved {
+            cmd.args(["--ha-connections", "1", "--credentials-file"]).arg(&s.file);
+        }
+        cmd.args(["--url", &format!("http://127.0.0.1:{port}")]);
+        if let Some(s) = &saved {
+            cmd.args(["run", &s.id]);
+        }
+        let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| msg!("não consegui abrir o túnel: {e}", "could not open the tunnel: {e}"))?;
-
         // Se o BlayLive fechar (ou travar), o Windows encerra o túnel junto.
         let job = unsafe {
             let job = CreateJobObjectW(None, None).unwrap_or_default();
@@ -106,8 +230,10 @@ impl Tunnel {
         let mut t = Self {
             child,
             job,
-            url: String::new(),
+            url: saved.as_ref().map_or(String::new(), |s| format!("https://{}", s.host)),
             ready: false,
+            born: Instant::now(),
+            saved,
         };
         let start = Instant::now();
         let mut last = String::new();
@@ -115,7 +241,7 @@ impl Tunnel {
         while start.elapsed() < Duration::from_secs(40) {
             match rx.recv_timeout(Duration::from_millis(500)) {
                 Ok(line) => {
-                    if let Some(u) = find_url(&line) {
+                    if let Some(u) = find_url(&line).filter(|_| t.saved.is_none()) {
                         t.url = u;
                     }
                     connected |= line.contains("Registered tunnel connection");
@@ -126,57 +252,52 @@ impl Tunnel {
                     if connected && !t.url.is_empty() {
                         return Ok(t);
                     }
+                    // A Cloudflare não conhece mais o endereço guardado.
+                    if t.saved.is_some() && (last.contains("Unauthorized") || last.contains("not found")) {
+                        t.forget();
+                        break;
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
         Err(if last.contains("429") || last.contains("1015") {
-            msg!(
-                "o serviço de link está com limite de uso agora; tente de novo em alguns minutos",
-                "the link service is over its usage limit right now; try again in a few minutes"
-            )
+            busy()
         } else if last.is_empty() {
             msg!("sem resposta da internet; confira sua conexão", "no answer from the internet; check your connection")
         } else {
             last.into()
         })
     }
-
     pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Espera o endereço novo existir no DNS e responder de verdade pela internet
-    /// (costuma levar uns 10 segundos depois que o túnel abre).
-    pub fn verify(&mut self, cancelled: impl Fn() -> bool) -> Result<(), Msg> {
-        let host = self.url.trim_start_matches("https://");
-        let start = Instant::now();
-        // Pergunta primeiro via HTTPS: consultar cedo demais no DNS do PC faria o Windows
-        // guardar a resposta "não existe". Se esse serviço estiver bloqueado na rede do
-        // usuário, segue sem ele depois de um tempo.
-        while !self.ready && start.elapsed() < Duration::from_secs(30) && !cancelled() {
-            if published(host).unwrap_or(false) {
-                break;
+    /// O endereço já responde de verdade pela internet? Uma tentativa só: um endereço novo costuma
+    /// levar segundos para existir no DNS, mas em dias ruins da Cloudflare leva vários minutos.
+    pub fn check(&mut self) -> Result<(), Msg> {
+        let missing = || msg!("o endereço ainda não apareceu na internet", "the address is not on the internet yet");
+        if !self.ready {
+            // Pergunta primeiro via HTTPS: consultar cedo demais no DNS do PC faria o Windows
+            // guardar a resposta "não existe". Se esse serviço estiver bloqueado na rede do
+            // usuário, segue sem ele depois de um tempo.
+            match published(self.url.trim_start_matches("https://")) {
+                Ok(true) => {}
+                Err(_) if self.born.elapsed() > Duration::from_secs(30) => {}
+                _ => return Err(missing()),
             }
-            std::thread::sleep(Duration::from_millis(600));
         }
-        let mut last = msg!("o endereço ainda não apareceu na internet", "the address is not on the internet yet");
-        while start.elapsed() < Duration::from_secs(90) && !cancelled() {
-            match get(&format!("{}/ping", self.url), "text/plain", 8) {
-                Ok(b) if b == "blaylive" => {
-                    self.ready = true;
-                    return Ok(());
-                }
-                Ok(_) => last = msg!("resposta inesperada do link", "unexpected answer from the link"),
-                Err(e) => last = e.into(),
+        match get(&format!("{}/ping", self.url), "text/plain", 8) {
+            Ok(b) if b == "blaylive" => {
+                self.ready = true;
+                Ok(())
             }
-            std::thread::sleep(Duration::from_millis(800));
+            Ok(_) => Err(msg!("resposta inesperada do link", "unexpected answer from the link")),
+            Err(e) => Err(e.into()),
         }
-        Err(last)
     }
 }
-
 /// O endereço já existe no DNS público?
 fn published(host: &str) -> Result<bool, String> {
     let q = format!("https://cloudflare-dns.com/dns-query?name={host}&type=A");
@@ -250,12 +371,14 @@ mod tests {
         println!("túnel aberto em {:.1?}", t0.elapsed());
         // A consulta precisa funcionar (e não só "dar erro e esperar").
         published("cloudflare.com").map(|ok| assert!(ok)).unwrap();
-        t.verify(|| false).unwrap();
+        while let Err(e) = t.check() {
+            assert!(t0.elapsed() < Duration::from_secs(1800), "{e}");
+            std::thread::sleep(Duration::from_secs(2));
+        }
         println!("respondeu pela internet em {:.1?}", t0.elapsed());
-        assert!(t0.elapsed() < Duration::from_secs(45));
         // De uma transmissão para a outra, é só conferir de novo.
         let again = Instant::now();
-        t.verify(|| false).unwrap();
+        t.check().unwrap();
         println!("segunda conferência em {:.1?}", again.elapsed());
         assert!(again.elapsed() < Duration::from_secs(8));
     }
@@ -265,6 +388,15 @@ mod tests {
         assert_eq!(find_url(l).unwrap(), "https://uma-duas-tres.trycloudflare.com");
         assert!(find_url("INF https://api.trycloudflare.com").is_none());
         assert!(find_url("https://developers.cloudflare.com/x").is_none());
+    }
+
+    #[test]
+    fn le_a_resposta_do_servico() {
+        let r = r#"{"success":true,"result":{"id":"ab-1","hostname":"a-b.trycloudflare.com","secret":"x\/y+z="},"errors":[]}"#;
+        assert_eq!(field(r, "hostname").unwrap(), "a-b.trycloudflare.com");
+        assert_eq!(field(r, "secret").unwrap(), "x/y+z=");
+        assert!(field(r, "account_tag").is_none());
+        assert!(field("", "Host").is_none());
     }
 
     #[test]

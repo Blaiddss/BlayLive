@@ -176,9 +176,10 @@ fn headless(args: &[String]) {
         std::thread::sleep(Duration::from_secs(1));
         let s = sh.status();
         say(format!(
-            "{i}s {} link={:?} v={} {:.0}fps {:.1}Mbps enc={:.0} {} erro={:?} aviso={:?}",
+            "{i}s {} link={:?} abrindo={} v={} {:.0}fps {:.1}Mbps enc={:.0} {} erro={:?} aviso={:?}",
             s.step,
             s.link,
+            s.opening,
             sh.hub.viewers(),
             s.fps,
             s.mbps,

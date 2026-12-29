@@ -79,7 +79,10 @@ public final class MainActivity extends Activity {
         naTela(true);
         Atualizar.olhar();
         v.removeCallbacks(guardarLink);
-        new Thread(() -> { try { Tunel.garantir(Nucleo.porta(), p -> {}, () -> !aberta && !Servico.live); } catch (Exception e) { Nucleo.anotar("preparar link: " + e.getMessage()); } }, "preparar link").start();
+        new Thread(() -> { try {
+            Tunel.garantir(Nucleo.porta(), p -> {}, () -> !aberta && !Servico.live);
+            for (long inicio = System.currentTimeMillis(); aberta && !Servico.live && Tunel.vivo() && !Tunel.pronto() && System.currentTimeMillis() - inicio < Tunel.PACIENCIA; ) Thread.sleep(Tunel.PERGUNTA);
+        } catch (Exception e) { Nucleo.anotar("preparar link: " + e.getMessage()); } }, "preparar link").start();
     }
     // Fora da tela e sem nada ligado, não gasta bateria com o link.
     private final Runnable guardarLink = () -> { if (Servico.eu == null) new Thread(Tunel::fechar).start(); };

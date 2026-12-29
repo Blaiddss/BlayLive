@@ -7,6 +7,8 @@ Os encurtadores públicos (is.gd, TinyURL, da.gd) bloqueiam endereços de túnei
 - **Na conta da Cloudflare:** Worker `live`, com um Durable Object (`Link`) por código. Cada código se apaga sozinho depois de 24 horas.
 - **No programa:** o endereço fica em `servidor/endereco.txt` e é gravado no `.exe` ao compilar.
 
+Um endereço de túnel novo pode levar minutos para existir na internet. Enquanto isso, o Worker mostra uma página de espera que entra sozinha na transmissão.
+
 **Não apague o Worker `live` nem mude o nome `blay` da conta:** os programas já distribuídos usam esse endereço. Se ele falhar, o BlayLive mostra o link completo no lugar.
 
 ## Mudar para um domínio próprio

@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.9.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.9.1/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -69,6 +69,7 @@ Baixe sempre por esta página.
 - Os clipes ficam só no seu PC. Com eles ligados, os últimos segundos ficam na memória (os clipes longos usam também arquivos temporários) e vão sendo apagados. Só vira vídeo quando você aperta o atalho.
 - O microfone só abre com os clipes ligados e depois que você escolhe um. A sua voz fica só nos clipes.
 - O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
+- O endereço do túnel fica salvo no seu aparelho e volta na próxima vez. O código muda a cada transmissão, e o antigo deixa de funcionar.
 - Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`. No Android, desinstale como qualquer aplicativo.
 
 Com quem o programa fala pela internet:
@@ -168,6 +169,7 @@ Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 
 ## Limites conhecidos
 
+- Na primeira transmissão, o link aparece na hora, mas a Cloudflare pode levar alguns minutos para liberar o endereço. Quem abrir antes espera em uma página que entra sozinha. Depois disso, o endereço é reaproveitado.
 - O túnel gratuito da Cloudflare (sem conta) é feito para testes: não tem garantia de funcionamento e tem limite de uso. Para distribuir o programa a muita gente, use domínio e servidor próprios: só `src/tunnel.rs` precisa mudar.
 - Quem transmite envia o vídeo para cada espectador: a internet de envio limita quantas pessoas assistem (1080p60 usa uns 8 Mbps por pessoa).
 - O atraso nunca é zero: a imagem precisa ser comprimida e viajar pela internet até quem assiste. Quanto mais longe e pior a conexão, maior ele fica.

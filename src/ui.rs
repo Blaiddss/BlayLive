@@ -1597,7 +1597,11 @@ impl App {
             }
             if on_air {
                 put(format!("{viewers} {}", tr("assistindo", "watching")), None);
-                put(tr("AO VIVO", "LIVE").into(), Some(LIVE));
+                if st.opening {
+                    put(tr("Abrindo o link, pode levar minutos", "Opening the link, it can take minutes").into(), Some(CLIP));
+                } else {
+                    put(tr("AO VIVO", "LIVE").into(), Some(LIVE));
+                }
             }
         }
 
