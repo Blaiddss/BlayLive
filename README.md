@@ -30,6 +30,8 @@ O programa está em português e inglês. Troque na aba Configurações, sem rei
 
 ## No celular (Android)
 
+![BlayLive no celular: Transmitir, Clipar e Ajustes](docs/celular.png)
+
 1. Baixe o `BlayLive.apk` e toque nele. O Android pede para permitir **instalar apps desconhecidos**, porque ele não vem da loja.
 2. Toque em **Transmitir** para gerar o link, ou em **Ligar clipes**.
 3. Para salvar um clipe dentro do jogo, use o aviso do BlayLive, o botão Clipar das configurações rápidas ou o botão flutuante.
@@ -42,7 +44,6 @@ O link, os clipes, a qualidade, os cinco temas e os dois idiomas são como no PC
 - **Atualizar:** quando sai versão nova, aparece um botão dentro do aplicativo.
 - **Qualidade:** até 1440p, sem passar do tamanho da tela do celular.
 - **Girar o celular** recomeça a contagem do clipe.
-- **Versão nova:** o aplicativo não avisa. Baixe por aqui e instale por cima.
 
 ## O aviso azul do Windows
 
@@ -71,6 +72,7 @@ Com quem o programa fala pela internet:
 | Quando | Com quem | O que vai |
 |---|---|---|
 | Ao abrir e a cada 6 horas (só no PC) | GitHub | Uma consulta para saber se há versão nova. O download só começa se você clicar em atualizar |
+| Ao abrir, no máximo uma vez por hora (só Android) | Site do BlayLive (GitHub Pages) | Consulta se há versão nova. O download só começa se você tocar em atualizar, e vem do GitHub |
 | Ao abrir | Cloudflare | O pedido de um endereço para o link e o teste para ver se ele responde |
 | Ao criar o link curto | Encurtador do BlayLive, hospedado na Cloudflare | O código e o endereço da transmissão |
 | Durante a transmissão | Quem abrir o link, pela rede da Cloudflare | A imagem e o som que você escolheu |

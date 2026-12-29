@@ -30,6 +30,8 @@ The app is available in English and Portuguese. Switch in the Settings tab, with
 
 ## On your phone (Android)
 
+![BlayLive on a phone: Stream, Clip and Settings](docs/celular.png)
+
 1. Download `BlayLive.apk` and tap it. Android asks you to allow **installing unknown apps**, because it does not come from the store.
 2. Tap **Go live** to get the link, or **Turn clips on**.
 3. To save a clip inside a game, use the BlayLive notification, the Clip button in quick settings or the floating button.
@@ -42,7 +44,6 @@ The link, the clips, the quality, the five themes and both languages work as on 
 - **Updates:** when a new version is out, a button shows up inside the app.
 - **Quality:** up to 1440p, never larger than the phone screen.
 - **Rotating the phone** restarts the clip buffer.
-- **New versions:** the app does not tell you. Download it here and install it over the old one.
 
 ## The blue Windows warning
 
@@ -71,6 +72,7 @@ Who the app talks to over the internet:
 | When | Who | What is sent |
 |---|---|---|
 | On opening and every 6 hours (PC only) | GitHub | A check for a new version. The download only starts if you click update |
+| On opening, at most once an hour (Android only) | BlayLive website (GitHub Pages) | A check for a new version. The download only starts if you tap update, and it comes from GitHub |
 | On opening | Cloudflare | A request for a link address and a test to see if it answers |
 | When creating the short link | BlayLive's link shortener, hosted on Cloudflare | The code and the address of the stream |
 | While streaming | Whoever opens the link, through Cloudflare's network | The picture and sound you chose |

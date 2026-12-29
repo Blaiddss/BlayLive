@@ -70,6 +70,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 .dots button{width:44px;height:44px;border:0;background:none;padding:0;display:grid;place-content:center;cursor:pointer;border-radius:50%}
 .dots i{width:24px;height:24px;border-radius:50%;background:var(--c);border:1px solid rgba(255,255,255,.35);outline:2px solid transparent;outline-offset:3px;transition:outline-color .18s}
 .dots [aria-pressed=true] i{outline-color:#fff}
+.tel{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(20px,4vw,48px);width:min(960px,100%);margin:34px auto 0}
+.tel figure{margin:0;text-align:center}.tel img{display:block;width:100%;height:auto;border-radius:32px;border:1px solid var(--line);box-shadow:0 30px 70px rgba(0,0,0,.5)}.tel figcaption{margin-top:16px;color:var(--soft);font-size:15px}.tel b{display:block;font-size:18px}
 section{padding:clamp(56px,8vw,96px) 0 0}
 ol{list-style:none;counter-reset:n;display:grid;grid-template-columns:repeat(3,1fr);gap:28px;padding:0;margin:30px 0 0}
 ol li{counter-increment:n;border-top:1px solid rgba(255,255,255,.28);padding-top:18px}
@@ -81,7 +83,7 @@ ol h3::before{content:counter(n) ". "}
 b{font-weight:660;color:var(--ink)}
 footer{display:flex;flex-wrap:wrap;gap:12px 28px;margin-top:clamp(64px,9vw,110px);padding:26px 0 44px;border-top:1px solid var(--line);font-size:15px;color:var(--dim)}
 footer span:last-child{flex-basis:100%}
-@media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.note h2:not(:first-child)~div{padding-top:0}.go div{width:100%}.btn{width:100%;justify-content:center}.shot{border-radius:12px}}
+@media(max-width:760px){ol,.list,.note{grid-template-columns:1fr}ol{gap:22px}.lang button{padding:0 10px}.logo span{display:none}.note h2:not(:first-child)~div{padding-top:0}.go div{width:100%}.btn{width:100%;justify-content:center}.shot{border-radius:12px}.tel{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;width:calc(100% + 40px);margin-inline:-20px;padding:0 20px 18px;scroll-padding:20px}.tel figure{flex:0 0 min(68vw,300px);scroll-snap-align:start}.tel img{border-radius:26px;box-shadow:none}}
 
 /* Aparecer ao rolar: vem de baixo quando a página desce e de cima quando ela sobe. */
 .r{opacity:0;transform:translateY(38px);transition:opacity .35s,transform .45s}
@@ -152,6 +154,15 @@ footer.r{transform:none}
     </section>
 
     <section>
+      <h2><span lang="pt-BR">Também no celular</span><span lang="en">On your phone too</span></h2>
+      <div class="tel">
+        <figure><img src="celular-live.jpg" width="720" height="1600" loading="lazy" alt="BlayLive no Android: transmissão no ar, com o link"><figcaption><b><span lang="pt-BR">Transmitir</span><span lang="en">Stream</span></b><span lang="pt-BR">Copie o link ou envie direto</span><span lang="en">Copy the link or share it</span></figcaption></figure>
+        <figure><img src="celular-clipar.jpg" width="720" height="1600" loading="lazy" alt="BlayLive no Android: aba Clipar ligada"><figcaption><b><span lang="pt-BR">Clipar</span><span lang="en">Clip</span></b><span lang="pt-BR">Salve o que acabou de acontecer</span><span lang="en">Save what just happened</span></figcaption></figure>
+        <figure><img src="celular-ajustes.jpg" width="720" height="1600" loading="lazy" alt="BlayLive no Android: ajustes de tema e idioma"><figcaption><b><span lang="pt-BR">Ajustes</span><span lang="en">Settings</span></b><span lang="pt-BR">Cinco temas, em português e inglês</span><span lang="en">Five themes, in English and Portuguese</span></figcaption></figure>
+      </div>
+    </section>
+
+    <section>
       <h2><span lang="pt-BR">Feito para jogar e mostrar</span><span lang="en">Made for playing and sharing</span></h2>
       <div class="list">
         <div><h3 lang="pt-BR">Só o som certo</h3><p lang="pt-BR">No PC, ao escolher um aplicativo, vai só o som dele. O programa Discord nunca entra na transmissão.</p><h3 lang="en">Only the right sound</h3><p lang="en">On a PC, when you pick an app, only that app's sound is sent. The Discord app is never in the stream.</p></div>
@@ -196,8 +207,8 @@ for(const s of document.querySelectorAll('h1>span,h2>span')){
   let k=0;const words=(s.dataset.text=s.textContent).split(' ');s.textContent='';
   words.forEach((w,i)=>{if(i)s.append(' ');const box=document.createElement('span');box.className='word';
     for(const x of w){const c=document.createElement('span');c.className='char';c.textContent=x;c.style.setProperty('--k',k++);box.append(c)}s.append(box)})}
-const shown=[...document.querySelectorAll('header,.hero>p,.hero>.go,.shot,.themes,ol li,.list>div,.note,footer')];
-for(const e of shown){e.classList.add('r');if(e.matches('ol li,.list>div'))e.style.setProperty('--n',[...e.parentElement.children].indexOf(e)%(e.matches('li')?3:2))}
+const shown=[...document.querySelectorAll('header,.hero>p,.hero>.go,.shot,.themes,ol li,.tel figure,.list>div,.note,footer')];
+for(const e of shown){e.classList.add('r');if(e.matches('ol li,.tel figure,.list>div'))e.style.setProperty('--n',[...e.parentElement.children].indexOf(e)%(e.matches('.list>div')?2:3))}
 // A posição vem do offsetTop, que ignora a própria animação: assim nada pisca na beirada da tela.
 function reveal(){
   const h=innerHeight,y=scrollY,end=Math.max(0,document.body.offsetHeight-y-h),top=y+Math.min(h*.05,y),low=y+h-Math.min(h*.1,end);
