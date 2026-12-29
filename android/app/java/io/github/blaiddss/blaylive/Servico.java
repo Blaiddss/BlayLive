@@ -90,7 +90,7 @@ public final class Servico extends Service {
         o.put("recado", agora - recadoEm < 6000 ? recado : "").put("desde", desde).put("agora", agora);
         o.put("fps", Math.round(fps)).put("mbps", Math.round(mbps * 10) / 10.0).put("assistindo", live ? Nucleo.assistindo() : 0);
         o.put("tem", clipe ? Math.floor(Nucleo.fitaTem()) : 0).put("salvando", salvando).put("semVolume", clipe && Som.semVolume());
-        o.put("salvo", agora - ultimoEm < 6000 ? ultimo : "").put("salvoErro", agora - ultimoEm < 6000 ? ultimoErro : "").put("temClipe", ultimoArquivo != null);
+        o.put("salvo", agora - ultimoEm < 6000 ? ultimo : "").put("salvoErro", agora - ultimoEm < 6000 ? ultimoErro : "").put("temClipe", ultimoArquivo != null).put("micErro", clipe ? Microfone.problema : "");
         return o;
     }
 
@@ -119,7 +119,7 @@ public final class Servico extends Service {
         switch (acao) {
             case INICIAR:
                 // O Android exige o aviso fixo antes de liberar a captura.
-                if (Build.VERSION.SDK_INT >= 29) startForeground(AVISO, aviso(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                fixar(qual == Nucleo.CLIPE);
                 Intent dados = i.getParcelableExtra("dados");
                 app = i.getBooleanExtra("app", false);
                 mao.post(() -> { if (abrir(dados)) ligar(qual); });
@@ -131,6 +131,14 @@ public final class Servico extends Service {
             default: if (projecao == null) sair();
         }
         return START_NOT_STICKY;
+    }
+
+    /** Com um microfone escolhido para os clipes, o Android precisa saber que ele será usado com o jogo na frente. */
+    private void fixar(boolean clipes) {
+        boolean mic = clipes && Build.VERSION.SDK_INT >= 30 && Blay.num("clipe_mic", 0) != 0 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        int tela = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+        try { startForeground(AVISO, aviso(), mic ? tela | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : tela); }
+        catch (RuntimeException e) { if (!mic) throw e; Nucleo.anotar("microfone no aviso: " + e); startForeground(AVISO, aviso(), tela); }
     }
 
     // ---------- captura
@@ -237,6 +245,7 @@ public final class Servico extends Service {
             long total = memoria();
             Nucleo.fitaAbrir(Blay.segundos(), Math.max(64L << 20, Math.min(256L << 20, total / 24)), new File(getCacheDir(), "fita").getPath());
             clipe = true;
+            fixar(true);
         }
         saida(q);
         if (!ligado(q)) return;
@@ -257,7 +266,7 @@ public final class Servico extends Service {
             else clipe = false;
             if (som[q] != null) { som[q].parar(); som[q] = null; }
             try { if (imagem != null) imagem.saida(q, 0, 0, false); } catch (Exception e) { Nucleo.anotar("parar: " + e); }
-            if (q == Nucleo.CLIPE) Nucleo.fitaFechar();
+            if (q == Nucleo.CLIPE) { Nucleo.fitaFechar(); if (live) fixar(false); }
         }
         if (live || clipe) mostrar(); else tudo();
     }
@@ -282,7 +291,7 @@ public final class Servico extends Service {
             if (!ligado(q)) continue;
             if (!escolha(q).equals(usado[q])) saida(q);
         }
-        if (clipe) Nucleo.fitaTempo(Blay.segundos());
+        if (clipe) { Nucleo.fitaTempo(Blay.segundos()); fixar(true); }
         mostrar();
     }
     private final String[] usado = new String[2];

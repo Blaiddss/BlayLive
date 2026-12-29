@@ -55,10 +55,50 @@ final class Som extends Thread {
 
     private void vigiar() {
         while (!fim) {
+            if (saida == Nucleo.CLIPE) microfone(volume("clipe_mic_volume") > 0 ? Blay.num("clipe_mic", 0) : 0);
             try { sleep(saida == Nucleo.LIVE ? 1000 : 200); } catch (InterruptedException e) { return; }
             if (saida == Nucleo.CLIPE) mudo = semVolume();
             else if (!discord().equals(fora)) mudou = true;
         }
+        microfone(0);
+    }
+
+    /** O microfone dos clipes; na transmissão é sempre `null`. */
+    private volatile Microfone mic;
+
+    private void microfone(int qual) {
+        Microfone m = mic;
+        if ((m == null ? 0 : m.qual) == qual) return;
+        mic = null;
+        if (m != null) m.parar();
+        if (qual != 0) mic = new Microfone(qual);
+    }
+
+    private static float volume(String k) { return Math.max(0, Math.min(200, Blay.num(k, 100))) / 100f; }
+
+    private final short[] voz = new short[BLOCO * LOTE];
+    /** Volumes do último pedaço: a troca vai aos poucos, para não estalar. */
+    private float antes = 1, antesVoz = 1;
+
+    /** Segura os picos quando dois sons se somam, em vez de cortar (cortar chia). */
+    private static short segura(float v) {
+        float a = Math.abs(v) / 32768;
+        if (a > .8f) v = Math.signum(v) * 32767 * (.8f + .2f * (float) Math.tanh((a - .8f) / .2f));
+        return (short) v;
+    }
+
+    /** O som do celular e a voz, cada um no volume escolhido. */
+    private void misturar(ByteBuffer pcm, ByteBuffer d, int n) {
+        Microfone m = mic;
+        float a = mudo ? 0 : volume("clipe_som_volume"), v = volume("clipe_mic_volume");
+        if (m == null && a == 1 && antes == 1) { d.put(pcm); return; }
+        if (m != null) m.pegar(voz, n);
+        d.order(ByteOrder.nativeOrder());
+        for (int i = 0; i < n; i++) {
+            float k = i / (float) n, g = antes + (a - antes) * k, x = m == null ? 0 : voz[i] * (antesVoz + (v - antesVoz) * k);
+            d.putShort(segura(pcm.getShort() * g + x)).putShort(segura(pcm.getShort() * g + x));
+        }
+        antes = a; antesVoz = v;
     }
 
     void parar() {
@@ -166,7 +206,7 @@ final class Som extends Thread {
             d.clear();
             blocos = Math.min(blocos, d.capacity() / BYTES);
             pcm.position(0).limit(blocos * BYTES);
-            if (mudo) while (pcm.hasRemaining()) { pcm.getInt(); d.putInt(0); }
+            if (saida == Nucleo.CLIPE) misturar(pcm, d, blocos * BLOCO);
             else d.put(pcm);
             aac.queueInputBuffer(i, 0, blocos * BYTES, conta * 1_000_000 / TAXA, 0);
             for (int k = 0; k < blocos; k++) instantes.add(conta + k * BLOCO);

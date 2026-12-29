@@ -15,6 +15,27 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 9, 0],
+        news: &[
+            (
+                "Nos clipes, agora dá para gravar a sua voz: escolha o microfone na aba Clipar. Vem desligado.",
+                "Clips can now record your voice: pick the microphone in the Clip tab. Off by default.",
+            ),
+            (
+                "Escolha também de qual alto-falante ou fone gravar o som, e ajuste o volume do PC e o do microfone, cada um no seu.",
+                "Also pick which speaker or headphones to record, and set the PC volume and the microphone volume separately.",
+            ),
+            (
+                "A aba Clipar ficou mais simples: atalho, qualidade, pasta e avisos agora ficam em Mais opções.",
+                "The Clip tab is simpler: shortcut, quality, folder and alerts are now under More options.",
+            ),
+            (
+                "Isso vale só para os clipes. Na transmissão pelo link, o som continua como antes, sem microfone.",
+                "This is only for clips. In the stream link, the sound stays as before, with no microphone.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 8, 1],
         news: &[(
             "Novo em Configurações: mostrar a transmissão no perfil do Discord, com uma prévia e um botão para assistir. Vem desligado.",

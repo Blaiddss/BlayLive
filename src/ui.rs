@@ -4,7 +4,7 @@ use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
 use crate::guard::{self, Hold};
 use crate::lang::{self, tr, Msg};
-use crate::{clip, discord, encoder, gfx, msg, news, tray, update};
+use crate::{audio, clip, discord, encoder, gfx, msg, news, tray, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
@@ -130,6 +130,9 @@ struct Lists {
     /// Fotos novas ainda não enviadas para a tela.
     shots: Vec<(Target, Vec<u8>)>,
     gpus: Option<Vec<gfx::Adapter>>,
+    /// Alto-falantes e microfones, só com a aba Clipar aberta.
+    gear: [Vec<clip::Gear>; 2],
+    clipping: bool,
     /// O que aparece agora: só isso precisa de foto nova.
     chosen: Option<Target>,
     apps: bool,
@@ -664,6 +667,8 @@ impl App {
         let shots = std::mem::take(&mut l.shots);
         let gpus = l.gpus.take();
         let clipping = self.page == Page::Clip;
+        l.clipping = clipping;
+        self.clips.gear.clone_from(&l.gear);
         l.chosen = if clipping { self.clips.source.as_ref() } else { self.source.as_ref() }.map(|s| s.target);
         l.apps = if clipping { matches!(self.clip.place, clip::Place::App { .. }) } else { self.apps && self.page == Page::Source };
         drop(l);
@@ -715,10 +720,12 @@ fn scan(lists: &Arc<Mutex<Lists>>, active: &AtomicBool, ctx: &Context) {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
-    let refresh = || {
+    let refresh = |first: bool| {
         let (s, w) = (capture::screens(), capture::windows());
+        let gear = if lists.hold().clipping || first { audio::gear() } else { lists.hold().gear.clone() };
         let mut l = lists.hold();
-        let changed = l.screens != s || l.windows != w;
+        let changed = l.screens != s || l.windows != w || l.gear != gear;
+        l.gear = gear;
         l.screens.clone_from(&s);
         l.windows.clone_from(&w);
         drop(l);
@@ -727,7 +734,7 @@ fn scan(lists: &Arc<Mutex<Lists>>, active: &AtomicBool, ctx: &Context) {
         }
         s.into_iter().chain(w).filter(|x| !x.minimized).map(|x| x.target).collect::<Vec<_>>()
     };
-    let mut targets = refresh();
+    let mut targets = refresh(true);
     let gpus = gfx::adapters().into_iter().filter(|a| encoder::has_hardware(a.luid)).collect();
     lists.hold().gpus = Some(gpus);
     ctx.request_repaint();
@@ -748,7 +755,7 @@ fn scan(lists: &Arc<Mutex<Lists>>, active: &AtomicBool, ctx: &Context) {
         }
         if listed.elapsed() > Duration::from_millis(1500) {
             listed = Instant::now();
-            targets = refresh();
+            targets = refresh(false);
         }
         let (chosen, apps) = {
             let l = lists.hold();
@@ -1815,7 +1822,8 @@ impl App {
 
     fn qualities(&mut self, ui: &mut Ui) {
         self.heading(ui, tr("Qualidade da transmissão", "Stream quality"), tr("Pode mudar no meio dela", "You can change it while live"));
-        self.quality_cards(ui, false);
+        self.quality_cards(ui);
+        self.quality_custom(ui, false);
         ui.add_space(24.0);
     }
 
@@ -1832,10 +1840,9 @@ impl App {
         if clip { self.clip_change() } else { self.apply() }
     }
 
-    fn quality_cards(&mut self, ui: &mut Ui, clip: bool) {
-        self.grid(ui, 4, 176.0, |_| if clip { 128.0 } else { 142.0 }, |app, ui, r, p, i| {
-            let (preset, res, fps) = app.knobs(clip);
-            let (preset, res, fps) = (*preset, *res, *fps);
+    fn quality_cards(&mut self, ui: &mut Ui) {
+        self.grid(ui, 4, 176.0, |_| 142.0, |app, ui, r, p, i| {
+            let (preset, res, fps) = (app.preset, app.custom_res, app.custom_fps);
             let (title, q) = match PRESETS.get(i) {
                 Some((n, q)) => (*n, *q),
                 None => {
@@ -1848,23 +1855,17 @@ impl App {
             } else {
                 format!("{} fps", q.fps)
             };
-            let note = if clip {
-                let mb = q.clip_bitrate() as f32 / 8e6 * app.clip.length() as f32;
-                if mb < 1000.0 {
-                    msg!("Uns {mb:.0} MB por clipe", "About {mb:.0} MB per clip")
-                } else {
-                    let gb = mb / 1000.0;
-                    msg!("Uns {gb:.1} GB por clipe", "About {gb:.1} GB per clip")
-                }
-            } else {
-                let up = (q.bitrate() as f32 / 1e6).round();
-                msg!("Usa {up} Mbps de upload", "Uses {up} Mbps of upload")
-            };
-            if Self::choice(ui, p, r, ("qualidade", clip, i), preset == i, title, &sub, note.text()).clicked() {
-                *app.knobs(clip).0 = i;
-                app.turned(clip);
+            let up = (q.bitrate() as f32 / 1e6).round();
+            let note = msg!("Usa {up} Mbps de upload", "Uses {up} Mbps of upload");
+            if Self::choice(ui, p, r, ("qualidade", i), preset == i, title, &sub, note.text()).clicked() {
+                app.preset = i;
+                app.apply();
             }
         });
+    }
+
+    /// Resolução e quadros por segundo, com o "Custom" marcado.
+    fn quality_custom(&mut self, ui: &mut Ui, clip: bool) {
         let custom = *self.knobs(clip).0 == 3;
         let open = ease(ui.ctx().animate_bool_with_time(Id::unique(("custom", clip)), custom, 0.25));
         if open > 0.0 {
@@ -1916,7 +1917,9 @@ impl App {
         let (min, max, mut now) = (*range.start(), *range.end(), value);
         p.text(pos2(r.min.x, y), Align2::LEFT_CENTER, name, bold(14.0), INK);
         let field = Rect::from_center_size(pos2(r.max.x - 34.0, y), vec2(68.0, 38.0));
-        let track = Rect::from_min_max(pos2(r.min.x + 172.0, y - 14.0), pos2(field.min.x - 20.0, y + 14.0));
+        // Nas linhas estreitas (os volumes), o nome é curto e a barra precisa do espaço.
+        let start = if r.width() < 480.0 { 104.0 } else { 172.0 };
+        let track = Rect::from_min_max(pos2(r.min.x + start, y - 14.0), pos2(field.min.x - 20.0, y + 14.0));
         let id = Id::unique(("barra", id));
         let resp = ui.interact(track, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
         resp.widget_info(|| WidgetInfo::slider(true, value as f64, name));

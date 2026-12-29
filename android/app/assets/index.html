@@ -50,8 +50,12 @@ main{position:absolute;inset:0;display:flex;flex-direction:column}
 .sw i{width:52px;height:30px;border-radius:15px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.4);position:relative;flex:none;transition:background .2s}
 .sw i::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
 .sw[aria-checked=true] i{background:linear-gradient(100deg,var(--b),var(--c2))}.sw[aria-checked=true] i::after{transform:translateX(22px)}
-input[type=range]{width:100%;height:44px;margin:4px 0 0;accent-color:var(--c2);background:none}
-.val{float:right;font-weight:640}
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;margin:4px 0 -8px;background:none}
+input::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--a) var(--k),rgba(255,255,255,.17) var(--k))}
+input::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.q .op{padding:0 8px;flex:1 1 0}
+.val{float:right;font-weight:640}.box>b.sub{margin-top:16px}
+.seta{width:24px;height:24px;fill:none;stroke:var(--soft);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none;transition:transform .2s}[aria-expanded=true] .seta{transform:rotate(180deg)}
 nav{display:flex;gap:4px;margin:0 12px calc(var(--baixo) + 10px);padding:6px;border-radius:30px;background:rgba(12,12,13,.86)}
 nav button{flex:1;min-height:56px;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12.5px;font-weight:620;color:var(--soft);position:relative;border:1px solid transparent}
 nav svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -97,10 +101,21 @@ function guarda(k,v){A.guardar(k,v);ler(true)}
 const faz=o=>{A.fazer(o);setTimeout(ler,120)};
 const op=(k,v,t)=>`<button class="op v ${e[k]==v?'go':''}" aria-pressed="${e[k]==v}" data-g="${k}" data-v="${v}">${t}</button>`;
 const sw=(k,t,n)=>`<button class="box v sw" role="switch" aria-checked="${!!e[k]}" data-g="${k}" data-v="${e[k]?0:1}"><span class="tx"><b>${t}</b><small>${n}</small></span><i></i></button>`;
-function quality(s){const c=s=='clipe',k=s+'_preset',q=[[720,30],[1080,60],[1440,60]],m=[LADOS[e[s+'_res']],e[s+'_fps']];
-  let h='<div class="cards">'+[...q,m].map((x,i)=>`<button class="card v ${e[k]==i?'go':''}" aria-pressed="${e[k]==i}" data-g="${k}" data-v="${i}"><h3>${i<3?x[0]+'p':'Custom'}</h3><b>${i<3?'':x[0]+'p · '}${x[1]} fps</b><small>${peso(c,...x)}</small></button>`).join('')+'</div>';
-  if(e[k]==3)h+=`<div class="box v"><b>${T('Resolução','Resolution')}</b><div class="ops">${LADOS.map((l,i)=>op(s+'_res',i,l+'p')).join('')}</div><b style="margin-top:16px">${T('Quadros por segundo','Frames per second')}<span class="val">${m[1]}</span></b><input type="range" min="15" max="120" step="5" value="${m[1]}" data-r="${s}_fps" aria-label="fps"></div>`;
+function quality(s){const k=s+'_preset',q=[[720,30],[1080,60],[1440,60]],m=[LADOS[e[s+'_res']],e[s+'_fps']];
+  let h='<div class="cards">'+[...q,m].map((x,i)=>`<button class="card v ${e[k]==i?'go':''}" aria-pressed="${e[k]==i}" data-g="${k}" data-v="${i}"><h3>${i<3?x[0]+'p':'Custom'}</h3><b>${i<3?'':x[0]+'p · '}${x[1]} fps</b><small>${peso(0,...x)}</small></button>`).join('')+'</div>';
+  if(e[k]==3)h+=`<div class="box v"><b>${T('Resolução','Resolution')}</b><div class="ops">${LADOS.map((l,i)=>op(s+'_res',i,l+'p')).join('')}</div>${barra(s+'_fps',T('Quadros por segundo','Frames per second'),15,120,m[1])}</div>`;
   return h}
+// Nos clipes, a mesma escolha em uma caixa só.
+function qualityClipe(){const q=[[720,30],[1080,60],[1440,60],[LADOS[e.clipe_res],e.clipe_fps]],x=q[e.clipe_preset]||q[3];
+  let h=`<div class="box v"><b>${T('Qualidade do clipe','Clip quality')}</b><small>${x[0]}p · ${x[1]} fps · ${peso(1,...x)}</small><div class="ops q">${['720p','1080p','1440p','Custom'].map((t,i)=>op('clipe_preset',i,t)).join('')}</div>`;
+  if(e.clipe_preset==3)h+=`<b class="sub">${T('Resolução','Resolution')}</b><div class="ops">${LADOS.map((l,i)=>op('clipe_res',i,l+'p')).join('')}</div>${barra('clipe_fps',T('Quadros por segundo','Frames per second'),15,120,x[1])}`;
+  return h+'</div>'}
+const vale=(k,v)=>k=='clipe_segundos'?rel(v):k.endsWith('volume')?v+'%':v;
+const barra=(k,t,de,ate,v)=>`<b class="sub">${t}<span class="val">${vale(k,v)}</span></b><input type="range" min="${de}" max="${ate}" step="5" value="${v}" style="--k:${(v-de)/(ate-de)*100}%" data-r="${k}" aria-label="${t}">`;
+function som(){const m=e.clipe_mic,ha=e.mics||[],nomes=['',T('Do celular','Phone'),T('Do fone','Headset'),'USB'],lista=[1,2,3].filter(i=>ha.includes(i)||i==m);
+  const nota=!m?T('Escolha um para gravar a sua voz junto','Pick one to record your voice too'):!ha.includes(m)||e.micErro=='desconectado'?T('Desconectado: a sua voz não está sendo gravada','Disconnected: your voice is not being recorded'):e.micErro=='ocupado'?T('Outro aplicativo está usando o microfone','Another app is using the microphone'):e.micErro?T('O microfone não abriu','The microphone did not open'):T('Sem fone, ele também pega o som do alto-falante','Without headphones, it also picks up the speaker');
+  return `<div class="box v">${barra('clipe_som_volume',T('Som do celular','Phone sound'),0,200,e.clipe_som_volume).replace(' class="sub"','')}</div><div class="box v"><b>${T('Microfone','Microphone')}</b><small class="${m&&(e.micErro||!ha.includes(m))?'erro':''}">${nota}</small><div class="ops">${op('clipe_mic',0,T('Desligado','Off'))}${lista.map(i=>op('clipe_mic',i,nomes[i])).join('')}</div>${m?barra('clipe_mic_volume',T('Volume do microfone','Microphone volume'),0,200,e.clipe_mic_volume):''}</div>`}
+let mais=false;
 const origem=()=>e.android>=34?`<div class="box v"><b>${T('O que mostrar','What to show')}</b><small>${e.capturando?T('Vale na próxima vez que você ligar','Applies the next time you start'):T('Vale para a transmissão e para os clipes','Applies to the stream and the clips')}</small><div class="ops">${op('app',0,T('Tela inteira','Entire screen'))}${op('app',1,T('Um aplicativo','One app'))}</div></div>`:'';
 // Com a transmissão ou os clipes ligados, atualizar derrubaria tudo: o botão espera.
 const nova=()=>!e.nova?'':`<div class="box v" style="margin:0 0 12px"><b>${T('Versão nova: ','New version: ')+e.nova}</b><small class="${e.novaErro?'erro':''}">${e.live||e.clipe?T('Pare a transmissão e os clipes para atualizar','Stop the stream and the clips to update'):e.novaErro||T('O Android pede para confirmar a instalação','Android asks you to confirm the install')}</small>${e.live||e.clipe?'':`<div class="linha"><button class="bt v go" data-f="atualizar">${e.baixando>=0?T('Baixando ','Downloading ')+e.baixando+'%':T('Atualizar para ','Update to ')+e.nova}</button></div>`}</div>`;
@@ -116,11 +131,13 @@ function vClip(){
   if(!a)h+=`<h1>${T('Salve o que acabou de acontecer','Save what just happened')}</h1><p class="${e.erro?'erro':''}">${e.erro||T('Ligue os clipes e toque em Clipar: os últimos ','Turn clips on and tap Clip: the last ')+seg(e.segundos)+T(' viram um vídeo no seu celular.',' become a video on your phone.')}</p><div class="linha"><button class="bt v go" data-f="clipe">${svg('clip')}${T('Ligar clipes','Turn clips on')}</button></div>`;
   else h+=`<h1>${T('Gravando os últimos ','Keeping the last ')+seg(e.segundos)}</h1><p id="tem"></p><div class="linha"><button class="bt v go" style="flex:1.5" data-f="salvar">${svg('clip')}${T('Clipar agora','Clip now')}</button><button class="bt v" data-f="pararClipe">${T('Desligar','Turn off')}</button></div>`+(e.temClipe?`<div class="linha"><button class="bt v" data-f="ver">${svg('play')}${T('Ver o último clipe','Watch the last clip')}</button></div>`:'');
   h+='</div>'+`<h2>${T('Clipar','Clip')}</h2><p>${T('Fica só no seu celular e não muda nada na transmissão','Stays on your phone and changes nothing in the stream')}</p>`+origem();
-  h+=`<div class="box v"><b>${T('Duração','Length')}</b><div class="ops">${[30,60,300].map((s,i)=>op('clipe_tempo',i,s<60?'30 s':s/60+' min')).join('')}${op('clipe_tempo',3,'Custom')}</div>${e.clipe_tempo==3?`<b style="margin-top:16px">${T('Tempo','Time')}<span class="val">${rel(e.clipe_segundos)}</span></b><input type="range" min="5" max="1200" step="5" value="${e.clipe_segundos}" data-r="clipe_segundos" aria-label="${T('Tempo','Time')}">`:''}</div>`;
-  h+=`<div class="box v"><b>${T('Atalho para salvar','Shortcut to save')}</b><small>${T('Dentro do jogo, puxe a barra de cima e toque em Clipar agora no aviso do BlayLive. Dá também para pôr o botão Clipar nas configurações rápidas do Android.','Inside a game, pull down the top bar and tap Clip now on the BlayLive notification. You can also add the Clip button to the Android quick settings.')}</small></div>`;
+  h+=`<div class="box v"><b>${T('Duração','Length')}</b><div class="ops">${[30,60,300].map((s,i)=>op('clipe_tempo',i,s<60?'30 s':s/60+' min')).join('')}${op('clipe_tempo',3,'Custom')}</div>${e.clipe_tempo==3?`${barra('clipe_segundos',T('Tempo','Time'),5,1200,e.clipe_segundos)}`:''}</div>`;
+  h+=som()+`<button class="box v sw" data-m="1" aria-expanded="${mais}"><span class="tx"><b>${T('Mais opções','More options')}</b><small>${T('Qualidade, pasta, botão flutuante e avisos','Quality, folder, floating button and alerts')}</small></span><svg class="seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`;
+  if(!mais)return h;
+  h+=qualityClipe()+`<div class="box v"><b>${T('Atalho para salvar','Shortcut to save')}</b><small>${T('Dentro do jogo, puxe a barra de cima e toque em Clipar agora no aviso do BlayLive. Dá também para pôr o botão Clipar nas configurações rápidas do Android.','Inside a game, pull down the top bar and tap Clip now on the BlayLive notification. You can also add the Clip button to the Android quick settings.')}</small></div>`;
   h+=sw('botao',T('Botão flutuante','Floating button'),e.botao&&!e.podeBotao?T('Falta permitir: desligue e ligue de novo','Permission missing: turn it off and on again'):T('Uma tesoura por cima dos jogos. Arraste para onde quiser. Ela aparece no vídeo','Scissors on top of games. Drag it anywhere. It shows in the video'));
   h+=`<div class="box v"><b>${T('Salvar em','Save to')}</b><small>${e.pasta||T('Galeria, no álbum BlayLive','Gallery, in the BlayLive album')}</small><div class="ops"><button class="op v" data-f="pasta">${T('Mudar pasta','Change folder')}</button>${e.pasta?`<button class="op v" data-f="galeria">${T('Usar a galeria','Use the gallery')}</button>`:''}</div></div>`;
-  return h+`<h2>${T('Qualidade do clipe','Clip quality')}</h2><p>${T('Separada da qualidade da transmissão','Separate from the stream quality')}</p>`+quality('clipe')+sw('clipe_aviso',T('Avisar quando salvar','Tell me when it is saved'),T('O celular vibra','The phone vibrates'))+sw('clipe_mudo',T('Gravar som com o volume no zero','Record sound with the volume at zero'),T('Desligado, o clipe só leva o som que você ouviria','When off, clips only have the sound you would hear'))}
+  return h+sw('clipe_aviso',T('Avisar quando salvar','Tell me when it is saved'),T('O celular vibra','The phone vibrates'))+sw('clipe_mudo',T('Gravar som com o volume no zero','Record sound with the volume at zero'),T('Desligado, o clipe só leva o som que você ouviria','When off, clips only have the sound you would hear'))}
 const TEMAS=[['Preto','Black',[1,1,1],'#101010'],['Vermelho','Red',[1.45,.16,.2],'#ab1318'],['Azul escuro','Dark blue',[.18,.36,1.3],'#152a99'],['Roxo','Purple',[.85,.28,1.45],'#6421ab'],['Verde Floresta','Forest green',[.2,.85,.36],'#18642a']];
 const VIDRO=[['#4b4d57','#666974'],['#a01018','#cf2a34'],['#1b36b4','#3d62e6'],['#6a24b8','#9a4ade'],['#17672f','#22703c']];
 function vAj(){return `<h2 style="margin-top:8px">${T('Configurações','Settings')}</h2><p>${T('Mudam na hora','They change right away')}</p>${nova()}
@@ -144,7 +161,7 @@ function ler(){
   if(g)g.textContent=e.assistindo+T(' assistindo',' watching');
   if(t)t.textContent=rel((e.agora-e.desde)/1000);
   if(m)m.textContent=e.tem>=e.segundos?T('Tudo pronto. Toque quando quiser.','All set. Tap whenever you like.'):T('Já tem ','So far ')+rel(e.tem)+T(' de ',' of ')+rel(e.segundos)+'.';
-  if(m&&e.semVolume)m.textContent+=T(' Volume no zero: o clipe sai sem som.',' Volume at zero: the clip has no sound.');
+  if(m&&e.semVolume)m.textContent+=T(' Volume no zero: o clipe sai sem o som do celular.',' Volume at zero: the clip has no phone sound.');
   if(e.salvando)diz(T('Salvando o clipe…','Saving the clip…'),'c');
   else if(e.salvo)diz(T('Clipe salvo · ','Clip saved · ')+e.salvo,'c');
   else if(e.salvoErro)diz(T('O clipe não foi salvo: ','The clip was not saved: ')+e.salvoErro,'');
@@ -152,8 +169,8 @@ function ler(){
   else diz(e.recado,'g')}
 let copiou=0;
 document.addEventListener('click',x=>{const b=x.target.closest('button');if(!b)return;
-  if(b.dataset.a)aba(b.dataset.a);else if(b.dataset.g)guarda(b.dataset.g,+b.dataset.v);else if(b.dataset.f){if(b.dataset.f=='copiar')copiou=Date.now()+2500;faz(b.dataset.f)}});
-document.addEventListener('input',x=>{if(!x.target.dataset.r)return;mexendo=true;const l=x.target.previousElementSibling.querySelector('.val'),v=+x.target.value;l.textContent=x.target.dataset.r=='clipe_segundos'?rel(v):v});
+  if(b.dataset.m){mais=!mais;ler()}else if(b.dataset.a)aba(b.dataset.a);else if(b.dataset.g)guarda(b.dataset.g,+b.dataset.v);else if(b.dataset.f){if(b.dataset.f=='copiar')copiou=Date.now()+2500;faz(b.dataset.f)}});
+document.addEventListener('input',x=>{if(!x.target.dataset.r)return;mexendo=true;const l=x.target.previousElementSibling.querySelector('.val'),v=+x.target.value;l.textContent=vale(x.target.dataset.r,v);x.target.style.setProperty('--k',(v-x.target.min)/(x.target.max-x.target.min)*100+'%')});
 document.addEventListener('change',x=>{if(!x.target.dataset.r)return;mexendo=false;guarda(x.target.dataset.r,+x.target.value)});
 // A mesma luz de fundo do programa do Windows (src/ui.rs).
 const g=$('luz').getContext('2d'),W=30,H=44,img=g.createImageData(W,H);let tint=[1,1,1];

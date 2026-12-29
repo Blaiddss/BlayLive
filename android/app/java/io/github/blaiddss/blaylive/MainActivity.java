@@ -131,7 +131,11 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject o = Servico.estado();
                 for (String k : new String[]{"live_preset", "clipe_preset", "live_res", "clipe_res", "clipe_aviso"}) o.put(k, Blay.num(k, 1));
-                for (String k : new String[]{"tema", "clipe_tempo", "app", "cpu", "botao", "clipe_mudo"}) o.put(k, Blay.num(k, 0));
+                for (String k : new String[]{"tema", "clipe_tempo", "app", "cpu", "botao", "clipe_mudo", "clipe_mic"}) o.put(k, Blay.num(k, 0));
+                for (String k : new String[]{"clipe_som_volume", "clipe_mic_volume"}) o.put(k, Blay.num(k, 100));
+                org.json.JSONArray mics = new org.json.JSONArray();
+                for (int m = Microfone.CELULAR; m <= Microfone.USB; m++) if (Microfone.aparelho(m) != null) mics.put(m);
+                o.put("mics", mics);
                 for (String k : new String[]{"live_fps", "clipe_fps"}) o.put(k, Blay.num(k, 60));
                 o.put("clipe_segundos", Blay.num("clipe_segundos", 120)).put("segundos", Blay.segundos()).put("ingles", Blay.ingles());
                 o.put("android", Build.VERSION.SDK_INT).put("podeBotao", Settings.canDrawOverlays(MainActivity.this)).put("versao", Atualizar.versao());
@@ -148,7 +152,7 @@ public final class MainActivity extends Activity {
         @SuppressWarnings("deprecation") private android.view.Display getDisplay0() { return getWindowManager().getDefaultDisplay(); }
 
         @JavascriptInterface public void guardar(String k, int n) {
-            if (!k.matches("(live|clipe)_(preset|res|fps)|clipe_(tempo|segundos|aviso|mudo)|tema|ingles|app|cpu|botao")) return;
+            if (!k.matches("(live|clipe)_(preset|res|fps)|clipe_(tempo|segundos|aviso|mudo|mic|mic_volume|som_volume)|tema|ingles|app|cpu|botao")) return;
             Blay.guardar(k, n);
             runOnUiThread(() -> {
                 if (Servico.eu != null) Servico.mandar(MainActivity.this, Servico.APLICAR, 0);

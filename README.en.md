@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 27 MB<br><a href="../../releases/download/android-v1.8.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 10 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 27 MB<br><a href="../../releases/download/android-v1.9.0/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 10 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela-en.png)
 
@@ -21,6 +21,8 @@
 ### Clips
 
 In the **Clip** tab, click **Turn clips on** and press **F8** when something cool happens: the last 30 seconds become a video on your PC. You choose the length, the shortcut, the quality and the folder. It works with or without a stream running.
+
+The clip sound is up to you too: record all PC sound or just one speaker, add your voice with a microphone and set the volume of each one. The microphone is off by default and never goes in the stream.
 
 ![BlayLive Clip tab](docs/clipar-en.png)
 
@@ -40,7 +42,8 @@ The link, the clips, the quality, the five themes and both languages work as on 
 
 - **Discord sound:** never in the stream, as on the PC. Clips do not include call voices either, because Android does not let any app record them.
 - **One app only:** needs Android 14 or newer. Before that, the entire screen is shown.
-- **Volume at zero:** clips have no sound, because Android would hand over even what nobody is hearing. To record it anyway, turn on **Record sound with the volume at zero** in the Clip tab.
+- **Clip sound:** you can record your voice with the phone's microphone, a wired headset or a USB one, and set its volume and the phone's. Android does not let apps pick a speaker: everything that plays is recorded. Bluetooth headset microphones are left out, because they only record in call mode.
+- **Volume at zero:** clips do not have the phone sound, because Android would hand over even what nobody is hearing. To record it anyway, turn on **Record sound with the volume at zero**, under More options in the Clip tab.
 - **Updates:** when a new version is out, a button shows up inside the app.
 - **Quality:** up to 1440p, never larger than the phone screen.
 - **Rotating the phone** restarts the clip buffer.
@@ -64,6 +67,7 @@ Always download from this page.
 - BlayLive has no account, no ads and no usage tracking.
 - Only what you choose is streamed, and only while you are live. The video travels through Cloudflare's network to whoever opened the link.
 - Clips stay on your PC only. With them on, the last seconds are kept in memory (long clips also use temporary files) and are erased as time goes by. They only become a video when you press the shortcut.
+- The microphone only opens with clips on and after you pick one. Your voice stays in the clips only.
 - The short link stores only the code and the address of the stream, and disappears within 24 hours.
 - To remove it, delete `BlayLive.exe` and the `%LOCALAPPDATA%\BlayLive` folder. On Android, uninstall it like any app.
 
@@ -91,7 +95,7 @@ As with any internet access, these services receive your IP address. See the pri
 ## What it does
 
 - **One app or the whole screen.** In app mode, only that app's sound is sent. In full screen mode, the PC's sound is sent.
-- **Clips:** keeps the last 30 seconds, 1 minute, 5 minutes or any length you like (up to 20 minutes), of the entire screen or one window. A shortcut of one or two keys saves an MP4, even inside a game. Off by default.
+- **Clips:** keeps the last 30 seconds, 1 minute, 5 minutes or any length you like (up to 20 minutes), of the entire screen or one window. A shortcut of one or two keys saves an MP4, even inside a game. You can record your voice too, with separate volumes. Off by default.
 - **The Discord app is never in the stream sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser. Clips, which stay on your PC only, include Discord sound.
 - **On your Discord profile (PC only):** turn it on in Settings and, while you stream, your profile shows a preview, refreshed every minute, and a **Watch Live** button. Discord does not show the button on your own profile: for you, the **▶ Watch Live** line does the same. Off by default. With it on, whoever sees your profile can see the preview and watch.
 - **Windows 10 and 11:** it works the same on both. On Windows 10, you need version 2004 or newer.
@@ -131,7 +135,7 @@ Black is the one in the picture at the top. Switch any time with the dots in the
 |---|---|---|
 | Capture | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; scales and converts on the GPU, HDR screens included |
 | Video | `src/encoder.rs` | H.264 on the GPU's video chip or on the CPU (Media Foundation) |
-| Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app. Clips: with Discord |
+| Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app. Clips: with Discord and, if you want, the microphone |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |
 | Clips | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Keeps the last seconds already compressed, watches the shortcut and saves an MP4 |
 | Updates | `src/update.rs` | Checks GitHub for a new version, downloads it, verifies the SHA-256 and replaces the `.exe` |

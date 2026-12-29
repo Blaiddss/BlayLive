@@ -73,6 +73,8 @@ pub struct Status {
     pub encoded: f32,
     pub mbps: f32,
     pub encoder: String,
+    /// Por que o microfone escolhido para os clipes não está gravando.
+    pub mic: Option<Msg>,
 }
 
 pub struct Shared {

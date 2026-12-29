@@ -22,6 +22,52 @@ pub enum Place {
     App { exe: String, title: String },
 }
 
+/// Um alto-falante ou microfone deste PC: o código dele no Windows e o nome.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Gear {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Mic {
+    Off,
+    /// O que estiver como padrão no Windows.
+    Standard,
+    Pick(Gear),
+}
+
+/// O som dos clipes. A transmissão nunca olha para isto.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sound {
+    /// `None` = todo o som do PC ou, com uma janela escolhida, só o dela.
+    pub speaker: Option<Gear>,
+    pub mic: Mic,
+    /// Volumes, em %.
+    pub speaker_vol: u32,
+    pub mic_vol: u32,
+}
+
+/// Volume máximo: o dobro do original.
+pub const LOUD: u32 = 200;
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self { speaker: None, mic: Mic::Off, speaker_vol: 100, mic_vol: 100 }
+    }
+}
+
+impl Gear {
+    fn read(v: &str) -> Option<Self> {
+        let (id, name) = v.split_once('|')?;
+        (!id.is_empty()).then(|| Self { id: id.into(), name: name.into() })
+    }
+
+    fn line(&self) -> String {
+        format!("{}|{}", self.id, self.name.replace(['\r', '\n'], " "))
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub on: bool,
@@ -36,6 +82,7 @@ pub struct Config {
     pub res: usize,
     pub fps: u32,
     pub dir: PathBuf,
+    pub sound: Sound,
     /// Aviso na tela e som ao salvar.
     pub notify: bool,
     pub device: Option<Device>,
@@ -63,6 +110,7 @@ impl Default for Config {
             res: 1,
             fps: 60,
             dir: folder(),
+            sound: Sound::default(),
             notify: true,
             device: None,
             saved_device: String::new(),
@@ -107,6 +155,10 @@ impl Config {
                 "clipe_res" => c.res = (n as usize).min(RESOLUTIONS.len() - 1),
                 "clipe_fps" => c.fps = n.clamp(1, 120),
                 "clipe_pasta" if !v.is_empty() => c.dir = v.into(),
+                "clipe_saida" => c.sound.speaker = Gear::read(v),
+                "clipe_mic" => c.sound.mic = if v == "padrao" { Mic::Standard } else { Gear::read(v).map_or(Mic::Off, Mic::Pick) },
+                "clipe_saida_volume" => c.sound.speaker_vol = v.parse().unwrap_or(100).min(LOUD),
+                "clipe_mic_volume" => c.sound.mic_vol = v.parse().unwrap_or(100).min(LOUD),
                 "clipe_aviso" => c.notify = n != 0,
                 "device" => c.saved_device = v.into(),
                 "cursor" => c.cursor = n != 0,
@@ -121,8 +173,17 @@ impl Config {
             Place::Screen(i) => i.to_string(),
             Place::App { exe, title } => format!("{exe}|{}", title.replace(['\r', '\n'], " ")),
         };
+        let mic = match &self.sound.mic {
+            Mic::Off => String::new(),
+            Mic::Standard => "padrao".into(),
+            Mic::Pick(g) => g.line(),
+        };
+        let sound = format!(
+            "clipe_saida={}\nclipe_mic={mic}\nclipe_saida_volume={}\nclipe_mic_volume={}\n",
+            self.sound.speaker.as_ref().map(Gear::line).unwrap_or_default(), self.sound.speaker_vol, self.sound.mic_vol
+        );
         format!(
-            "clipe={}\nclipe_onde={place}\nclipe_tempo={}\nclipe_segundos={}\nclipe_teclas={},{}\nclipe_preset={}\nclipe_res={}\nclipe_fps={}\nclipe_pasta={}\nclipe_aviso={}\n",
+            "clipe={}\nclipe_onde={place}\nclipe_tempo={}\nclipe_segundos={}\nclipe_teclas={},{}\nclipe_preset={}\nclipe_res={}\nclipe_fps={}\nclipe_pasta={}\nclipe_aviso={}\n{sound}",
             self.on as u8, self.time, self.secs, self.keys[0], self.keys[1], self.preset, self.res, self.fps, self.dir.display(), self.notify as u8
         )
     }
@@ -177,6 +238,11 @@ pub fn config() -> Config {
     CONFIG.hold().clone()
 }
 
+/// O som escolhido para os clipes.
+pub fn sound() -> Sound {
+    CONFIG.hold().sound.clone()
+}
+
 pub fn last() -> Option<Saved> {
     LAST.hold().clone()
 }
@@ -215,6 +281,8 @@ pub struct View {
     /// Segundos já guardados.
     pub held: f32,
     pub error: Option<Msg>,
+    /// Por que o microfone não está gravando.
+    pub mic: Option<Msg>,
     pub saving: bool,
 }
 
@@ -229,7 +297,8 @@ pub fn view() -> View {
         Some(false) => Stage::Waiting,
         _ => Stage::Starting,
     };
-    View { stage, source: now.and_then(|n| n.source.clone()), held, error: now.and_then(|n| n.error.clone()), saving: SAVING.load(Relaxed) }
+    let mic = now.and_then(|n| n.session.as_ref()).and_then(|(s, _)| s.status().mic);
+    View { stage, mic, source: now.and_then(|n| n.source.clone()), held, error: now.and_then(|n| n.error.clone()), saving: SAVING.load(Relaxed) }
 }
 
 /// Acha a tela ou janela escolhida. Um jogo que fechou e abriu de novo volta sozinho.
@@ -526,6 +595,7 @@ mod tests {
             res: 2,
             fps: 90,
             dir: r"D:\Meus vídeos\ação".into(),
+            sound: Sound { speaker: Some(Gear { id: "{0.0.0}.{a}".into(), name: "Fones | da sala".into() }), mic: Mic::Standard, speaker_vol: 0, mic_vol: 200 },
             notify: false,
             ..Default::default()
         };
@@ -534,6 +604,11 @@ mod tests {
         // Quem vem de uma versão sem clipes, ou com o arquivo estragado, começa no padrão, desligado.
         assert_eq!(Config::load("tema=2\nclipe_teclas=1,2\nclipe_tempo=99\nclipe_pasta=\n"), Config { time: 3, ..Default::default() });
         assert!(!Config::default().on && Config::default().length() == 30);
+        // O microfone só grava se a pessoa escolher um.
+        assert_eq!(Config::load("clipe_mic=\nclipe_saida=|\nclipe_mic_volume=999").sound, Sound { mic_vol: LOUD, ..Default::default() });
+        assert_eq!(Sound::default().mic, Mic::Off);
+        let mic = Config { sound: Sound { mic: Mic::Pick(Gear { id: "x".into(), name: "Meu = microfone".into() }), ..Default::default() }, ..Default::default() };
+        assert_eq!(Config::load(&mic.lines()), mic);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 //! Captura de som por processo (Windows 10 versão 2004 em diante), sem nunca tocar no Discord.
+use crate::clip::{self, Gear, Mic};
 use crate::encoder::Aac;
 use crate::engine::Shared;
 use crate::guard::{self, Hold};
@@ -9,12 +10,13 @@ use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::core::{implement, Interface, Ref, Result, IUnknown, HRESULT};
+use windows::core::{implement, Interface, Ref, Result, IUnknown, GUID, HRESULT, HSTRING};
+use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
-use windows::Win32::System::Variant::VT_BLOB;
+use windows::Win32::System::Variant::{VT_BLOB, VT_LPWSTR};
 
 const RATE: u64 = 48_000;
 /// Atraso total da captura + codificador, descontado para casar com a imagem.
@@ -34,8 +36,24 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
     }
 }
 
+/// De onde vem uma parte do som. `Speaker` e `Mic` só existem nos clipes.
+#[derive(Clone, PartialEq, Debug)]
+enum Feed {
+    App(Tap),
+    /// Tudo o que toca em um alto-falante.
+    Speaker(Arc<str>),
+    Mic(Arc<str>),
+}
+
+/// O que gravar agora e o volume de cada lado: o PC e o microfone.
+#[derive(Clone, PartialEq, Debug)]
+struct Plan {
+    feeds: Vec<Feed>,
+    gain: [f32; 2],
+}
+
 struct Stream {
-    tap: Tap,
+    feed: Feed,
     client: IAudioClient,
     capture: IAudioCaptureClient,
     fifo: VecDeque<[f32; 2]>,
@@ -44,7 +62,33 @@ struct Stream {
 }
 
 impl Stream {
-    fn open(tap: Tap) -> Result<Self> {
+    fn open(feed: Feed) -> Result<Self> {
+        let convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+        let better = convert | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let (client, flags) = match &feed {
+            Feed::App(tap) => (Self::app(*tap)?, AUDCLNT_STREAMFLAGS_LOOPBACK | convert),
+            Feed::Speaker(id) => (unsafe { device(id)?.Activate(CLSCTX_ALL, None)? }, AUDCLNT_STREAMFLAGS_LOOPBACK | better),
+            Feed::Mic(id) => (unsafe { device(id)?.Activate(CLSCTX_ALL, None)? }, better),
+        };
+        let fmt = WAVEFORMATEX {
+            wFormatTag: 3, // float
+            nChannels: 2,
+            nSamplesPerSec: RATE as u32,
+            nAvgBytesPerSec: RATE as u32 * 8,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        unsafe {
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &fmt, None)?;
+            let capture = client.GetService()?;
+            client.Start()?;
+            Ok(Self { feed, client, capture, fifo: VecDeque::new(), filling: true })
+        }
+    }
+
+    /// O som de um programa, ou de tudo menos um.
+    fn app(tap: Tap) -> Result<IAudioClient> {
         unsafe {
             let (pid, mode) = match tap {
                 Tap::Only(p) => (p, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE),
@@ -92,35 +136,7 @@ impl Stream {
             let mut unk: Option<IUnknown> = None;
             op.GetActivateResult(&mut hr, &mut unk)?;
             hr.ok()?;
-            let client: IAudioClient = unk
-                .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?
-                .cast()?;
-            let fmt = WAVEFORMATEX {
-                wFormatTag: 3, // float
-                nChannels: 2,
-                nSamplesPerSec: RATE as u32,
-                nAvgBytesPerSec: RATE as u32 * 8,
-                nBlockAlign: 8,
-                wBitsPerSample: 32,
-                cbSize: 0,
-            };
-            client.Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-                2_000_000,
-                0,
-                &fmt,
-                None,
-            )?;
-            let capture = client.GetService()?;
-            client.Start()?;
-            Ok(Self {
-                tap,
-                client,
-                capture,
-                fifo: VecDeque::new(),
-                filling: true,
-            })
+            unk.ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?.cast()
         }
     }
 
@@ -145,16 +161,24 @@ impl Stream {
         Ok(())
     }
 
-    fn mix(&mut self, out: &mut [[f32; 2]]) {
+    /// Soma este som em `out`, com o volume indo de `from` a `to` para a troca não estalar.
+    fn mix(&mut self, out: &mut [[f32; 2]], from: f32, to: f32) {
         if self.filling && self.fifo.len() < CUSHION {
             return;
         }
         self.filling = false;
-        for o in out {
+        // Microfone de um lado só (placa de som, fone antigo) tem que sair nos dois ouvidos.
+        let voice = matches!(self.feed, Feed::Mic(_));
+        let n = out.len() as f32;
+        for (i, o) in out.iter_mut().enumerate() {
             match self.fifo.pop_front() {
-                Some(s) => {
-                    o[0] += s[0];
-                    o[1] += s[1];
+                Some(mut s) => {
+                    if voice {
+                        s = [(s[0] + s[1]) / 2.0; 2];
+                    }
+                    let k = from + (to - from) * i as f32 / n;
+                    o[0] += s[0] * k;
+                    o[1] += s[1] * k;
                 }
                 None => {
                     self.filling = true;
@@ -173,11 +197,84 @@ impl Drop for Stream {
     }
 }
 
+fn enumerator() -> Result<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+fn device(id: &str) -> Result<IMMDevice> {
+    unsafe { enumerator()?.GetDevice(&HSTRING::from(id)) }
+}
+
+fn code(d: &IMMDevice) -> Result<String> {
+    unsafe {
+        let p = d.GetId()?;
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as _));
+        Ok(s)
+    }
+}
+
+/// Está ligado no PC agora?
+fn plugged(id: &str) -> bool {
+    device(id).and_then(|d| unsafe { d.GetState() }).is_ok_and(|s| s == DEVICE_STATE_ACTIVE)
+}
+
+fn standard_mic() -> Option<String> {
+    unsafe { enumerator().ok()?.GetDefaultAudioEndpoint(eCapture, eConsole).ok().and_then(|d| code(&d).ok()) }
+}
+
+/// Alto-falantes e microfones ligados agora, para a pessoa escolher.
+pub fn gear() -> [Vec<Gear>; 2] {
+    const NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+    let list = |flow| -> Result<Vec<Gear>> {
+        unsafe {
+            let all = enumerator()?.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+            let one = |i| -> Result<Gear> {
+                let d = all.Item(i)?;
+                let v = d.OpenPropertyStore(STGM_READ)?.GetValue(&NAME)?;
+                let text = v.Anonymous.Anonymous.Anonymous.pwszVal;
+                let name = if v.Anonymous.Anonymous.vt == VT_LPWSTR && !text.is_null() { text.to_string().unwrap_or_default() } else { String::new() };
+                Ok(Gear { id: code(&d)?, name })
+            };
+            Ok((0..all.GetCount()?).filter_map(|i| one(i).ok()).filter(|g| !g.name.is_empty()).collect())
+        }
+    };
+    [eRender, eCapture].map(|f| list(f).unwrap_or_default())
+}
+
+/// Troca o som do PC pelo que a pessoa escolheu para os clipes e junta o microfone. O segundo valor
+/// avisa que o microfone escolhido não está ligado no PC.
+fn choose(s: &clip::Sound, pc: impl FnOnce() -> Vec<Tap>, plugged: impl Fn(&str) -> bool, standard: impl Fn() -> Option<String>) -> (Plan, bool) {
+    let mut feeds = match &s.speaker {
+        _ if s.speaker_vol == 0 => vec![],
+        // Fone desligado: o som passa a sair por outro lugar, e o clipe não pode ficar mudo.
+        Some(g) if plugged(&g.id) => vec![Feed::Speaker(g.id.as_str().into())],
+        _ => pc().into_iter().map(Feed::App).collect(),
+    };
+    let mic = match &s.mic {
+        Mic::Off => None,
+        Mic::Standard => Some(standard()),
+        // Nunca troca por outro microfone sozinho.
+        Mic::Pick(g) => Some(plugged(&g.id).then(|| g.id.clone())),
+    };
+    if s.mic_vol > 0 {
+        feeds.extend(mic.iter().flatten().map(|id| Feed::Mic(id.as_str().into())));
+    }
+    (Plan { feeds, gain: [s.speaker_vol, s.mic_vol].map(|v| v as f32 / 100.0) }, mic == Some(None))
+}
+
+/// Segura os picos quando dois sons se somam, em vez de cortar (cortar chia).
+fn tame(v: f32) -> f32 {
+    const KNEE: f32 = 0.8;
+    let a = v.abs();
+    if a <= KNEE { v } else { v.signum() * (KNEE + (1.0 - KNEE) * ((a - KNEE) / (1.0 - KNEE)).tanh()) }
+}
+
 /// Processos com som aberto em qualquer saída de áudio ativa.
 fn sessions() -> Vec<u32> {
     let run = || -> Result<Vec<u32>> {
         unsafe {
-            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let en = enumerator()?;
             let devs = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
             let mut v = Vec::new();
             for i in 0..devs.GetCount()? {
@@ -211,22 +308,41 @@ fn sessions() -> Vec<u32> {
 /// Decide o que gravar, fora da thread de áudio: olhar os programas abertos demora e faria o som
 /// picotar. Repete uma vez por segundo (o Discord pode abrir, fechar ou reiniciar no meio) e na
 /// hora em que o usuário troca de tela/aplicativo.
-fn watch(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
+fn watch(sh: &Shared, wanted: &Mutex<Option<Plan>>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let me = std::process::id();
     let mut checked: Option<(Instant, u64)> = None;
+    let mut chosen = None;
     while !sh.stop.load(Relaxed) {
         if !sh.watched() {
             checked = None;
             *wanted.hold() = None;
         } else {
             let version = sh.version.load(Relaxed);
+            // Só a gravação dos clipes conhece o microfone; a transmissão nunca passa por aqui.
+            let sound = sh.tape.as_ref().map(|_| clip::sound());
+            if sound != chosen {
+                chosen = sound;
+                checked = None;
+            }
             if checked.is_none_or(|(t, v)| v != version || t.elapsed() > Duration::from_secs(1)) {
                 checked = Some((Instant::now(), version));
                 let app = sh.wanted.hold().source.app_pid();
-                let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me, !NO_EXCLUDE.load(Relaxed), sh.tape.is_some());
+                let pc = || procs::plan(&Tree::snapshot(), app, &sessions(), me, !NO_EXCLUDE.load(Relaxed), sh.tape.is_some());
+                let plan = match &chosen {
+                    None => Plan { feeds: pc().into_iter().map(Feed::App).collect(), gain: [1.0; 2] },
+                    Some(s) => {
+                        let (plan, lost) = choose(s, pc, plugged, standard_mic);
+                        if lost {
+                            sh.status.hold().mic = Some(crate::msg!("Desconectado: a sua voz não está sendo gravada", "Disconnected: your voice is not being recorded"));
+                        } else if s.mic == Mic::Off {
+                            sh.status.hold().mic = None;
+                        }
+                        plan
+                    }
+                };
                 *wanted.hold() = Some(plan);
             }
         }
@@ -243,7 +359,7 @@ pub fn run(sh: Arc<Shared>) {
     });
 }
 
-fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
+fn record(sh: &Shared, wanted: &Mutex<Option<Plan>>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         // Passa na frente quando o PC está ocupado (quase não usa processador).
@@ -257,7 +373,8 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
         }
     };
     let mut streams: Vec<Stream> = Vec::new();
-    let mut opened: Option<(Instant, Vec<Tap>)> = None;
+    let mut opened: Option<(Instant, Vec<Feed>)> = None;
+    let mut gain = [1.0f32; 2];
     let mut warned = false;
     let mut sent = 0u64; // amostras já misturadas desde o início da transmissão
     let mut base = 0u64; // instante (em amostras) do primeiro quadro AAC desta sequência
@@ -284,15 +401,25 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
             pending.clear();
         }
 
-        if let Some(plan) = wanted.hold().clone() {
-            streams.retain(|s| plan.contains(&s.tap));
+        let mut goal = gain;
+        if let Some(Plan { feeds: plan, gain }) = wanted.hold().clone() {
+            goal = gain;
+            streams.retain(|s| plan.contains(&s.feed));
             // Fonte que não abriu: tenta de novo só depois de um segundo.
             if streams.len() < plan.len() && opened.as_ref().is_none_or(|(t, p)| *p != plan || t.elapsed() > Duration::from_secs(1)) {
-                for tap in &plan {
-                    if !streams.iter().any(|s| s.tap == *tap) {
-                        match Stream::open(*tap) {
+                for feed in &plan {
+                    if !streams.iter().any(|s| s.feed == *feed) {
+                        let r = Stream::open(feed.clone());
+                        if matches!(feed, Feed::Mic(_)) {
+                            sh.status.hold().mic = r.as_ref().err().map(|e| match e.code() {
+                                E_ACCESSDENIED => crate::msg!("O Windows bloqueou o microfone. Libere em Privacidade", "Windows blocked the microphone. Allow it in Privacy"),
+                                _ => crate::msg!("O microfone não abriu ({e})", "The microphone did not open ({e})"),
+                            });
+                        }
+                        match r {
                             Ok(s) => streams.push(s),
-                            Err(_) if matches!(tap, Tap::AllExcept(_)) && !NO_EXCLUDE.swap(true, Relaxed) => {
+                            Err(_) if matches!(feed, Feed::Mic(_)) => {}
+                            Err(_) if matches!(feed, Feed::App(Tap::AllExcept(_))) && !NO_EXCLUDE.swap(true, Relaxed) => {
                                 guard::note("este Windows não grava tudo menos um programa; juntando um por um");
                             }
                             Err(e) if !warned => {
@@ -310,7 +437,13 @@ fn record(sh: &Shared, wanted: &Mutex<Option<Vec<Tap>>>) {
         while sent + 1024 <= now {
             let mut mixbuf = [[0f32; 2]; 1024];
             for s in &mut streams {
-                s.mix(&mut mixbuf);
+                let i = matches!(s.feed, Feed::Mic(_)) as usize;
+                s.mix(&mut mixbuf, gain[i], goal[i]);
+            }
+            gain = goal;
+            // Um som só, no volume original, passa intacto.
+            if goal[0] > 1.0 || streams.iter().any(|s| matches!(s.feed, Feed::Mic(_))) {
+                mixbuf.iter_mut().flatten().for_each(|v| *v = tame(*v));
             }
             sent += 1024;
             let pcm: Vec<i16> = mixbuf
@@ -356,7 +489,7 @@ mod tests {
 
     fn listen(me: u32, app: Option<u32>, exclude: bool, discord: bool) -> Vec<[f32; 2]> {
         let plan = procs::plan(&Tree::snapshot(), app, &sessions(), me, exclude, discord);
-        let mut s: Vec<Stream> = plan.into_iter().map(|t| Stream::open(t).unwrap()).collect();
+        let mut s: Vec<Stream> = plan.into_iter().map(|t| Stream::open(Feed::App(t)).unwrap()).collect();
         let mut out = vec![[0.0; 2]; 24_000];
         let mut at = 0;
         let start = Instant::now();
@@ -365,11 +498,39 @@ mod tests {
             let n = (out.len() - at).min(480);
             for x in &mut s {
                 x.poll().unwrap();
-                x.mix(&mut out[at..at + n]);
+                x.mix(&mut out[at..at + n], 1.0, 1.0);
             }
             at += n;
         }
         out
+    }
+
+    #[test]
+    fn som_do_clipe_segue_as_escolhas() {
+        let g = |id: &str| Gear { id: id.into(), name: id.into() };
+        let pc = || vec![Tap::AllExcept(7)];
+        let all = Feed::App(Tap::AllExcept(7));
+        let mic = |id: &str| Feed::Mic(id.into());
+        let on = |id: &str| id != "fora";
+        let std = || Some("padrão".to_string());
+        let base = clip::Sound::default();
+        // Sem escolher nada, é o som de sempre, e nenhum microfone.
+        assert_eq!(choose(&base, pc, on, std), (Plan { feeds: vec![all.clone()], gain: [1.0; 2] }, false));
+        let s = clip::Sound { speaker: Some(g("fone")), mic: Mic::Standard, speaker_vol: 50, mic_vol: 200 };
+        assert_eq!(choose(&s, pc, on, std), (Plan { feeds: vec![Feed::Speaker("fone".into()), mic("padrão")], gain: [0.5, 2.0] }, false));
+        // Desligados do PC: o som volta a ser o de tudo; o microfone espera, sem abrir outro.
+        let s = clip::Sound { speaker: Some(g("fora")), mic: Mic::Pick(g("fora")), ..base.clone() };
+        assert_eq!(choose(&s, pc, on, std), (Plan { feeds: vec![all], gain: [1.0; 2] }, true));
+        // No zero, nem abre.
+        let s = clip::Sound { mic: Mic::Pick(g("mesa")), speaker_vol: 0, mic_vol: 0, ..base.clone() };
+        assert_eq!(choose(&s, pc, on, std), (Plan { feeds: vec![], gain: [0.0; 2] }, false));
+        assert!(choose(&clip::Sound { mic: Mic::Standard, ..base }, pc, on, || None).1);
+    }
+
+    #[test]
+    fn soma_alta_nao_passa_do_limite() {
+        assert_eq!([tame(0.0), tame(0.5), tame(-0.8)], [0.0, 0.5, -0.8]);
+        assert!(tame(4.0) <= 1.0 && tame(-4.0) >= -1.0 && tame(1.0) > tame(0.9));
     }
 
     /// Som de verdade, com três programas tocando ao mesmo tempo:

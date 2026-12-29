@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.8.1/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.9.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -21,6 +21,8 @@
 ### Clipes
 
 Na aba **Clipar**, clique em **Ligar clipes** e aperte **F8** quando acontecer algo legal: os últimos 30 segundos viram um vídeo no seu PC. A duração, o atalho, a qualidade e a pasta são você quem escolhe. Funciona sem transmitir ou junto com a transmissão.
+
+O som do clipe também: grave todo o som do PC ou só o de um alto-falante, junte a sua voz com um microfone e ajuste o volume de cada um. O microfone vem desligado e nunca entra na transmissão.
 
 ![Aba Clipar do BlayLive](docs/clipar.png)
 
@@ -40,7 +42,8 @@ O link, os clipes, a qualidade, os cinco temas e os dois idiomas são como no PC
 
 - **Som do Discord:** nunca vai na transmissão, como no PC. Nos clipes, a voz das ligações também não entra, porque o Android não deixa nenhum aplicativo gravar.
 - **Só um aplicativo:** precisa do Android 14 ou mais novo. Antes disso, vai a tela inteira.
-- **Volume no zero:** o clipe sai sem som, porque o Android entregaria até o que ninguém está ouvindo. Para gravar mesmo assim, ligue **Gravar som com o volume no zero** na aba Clipar.
+- **Som dos clipes:** dá para gravar a sua voz com o microfone do celular, de um fone com fio ou USB, e ajustar o volume dela e o do celular. O Android não deixa escolher o alto-falante: vai tudo o que toca. O microfone de fone Bluetooth fica de fora, porque só grava em modo de ligação.
+- **Volume no zero:** o clipe sai sem o som do celular, porque o Android entregaria até o que ninguém está ouvindo. Para gravar mesmo assim, ligue **Gravar som com o volume no zero**, em Mais opções da aba Clipar.
 - **Atualizar:** quando sai versão nova, aparece um botão dentro do aplicativo.
 - **Qualidade:** até 1440p, sem passar do tamanho da tela do celular.
 - **Girar o celular** recomeça a contagem do clipe.
@@ -64,6 +67,7 @@ Baixe sempre por esta página.
 - O BlayLive não tem conta, anúncios nem coleta de dados de uso.
 - Só o que você escolhe é transmitido, e só enquanto a transmissão está no ar. O vídeo passa pela rede da Cloudflare até quem abriu o link.
 - Os clipes ficam só no seu PC. Com eles ligados, os últimos segundos ficam na memória (os clipes longos usam também arquivos temporários) e vão sendo apagados. Só vira vídeo quando você aperta o atalho.
+- O microfone só abre com os clipes ligados e depois que você escolhe um. A sua voz fica só nos clipes.
 - O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
 - Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`. No Android, desinstale como qualquer aplicativo.
 
@@ -93,7 +97,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 ## O que ele faz
 
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
-- **Clipes:** guarda os últimos 30 segundos, 1 minuto, 5 minutos ou o tempo que você quiser (até 20 minutos), da tela inteira ou de uma janela. Um atalho de uma ou duas teclas salva em MP4, mesmo dentro de um jogo. Já vem desligado.
+- **Clipes:** guarda os últimos 30 segundos, 1 minuto, 5 minutos ou o tempo que você quiser (até 20 minutos), da tela inteira ou de uma janela. Um atalho de uma ou duas teclas salva em MP4, mesmo dentro de um jogo. Dá para gravar a sua voz junto, com volumes separados. Já vem desligado.
 - **O programa Discord nunca vai no som da transmissão.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador. Nos clipes, que ficam só no seu PC, o som do Discord vai junto.
 - **No perfil do Discord (só no PC):** ligue em Configurações e, durante a transmissão, seu perfil mostra uma prévia, que muda a cada minuto, e o botão **Assistir Live**. O Discord não mostra o botão no seu próprio perfil: para você, a linha **▶ Assistir Live** faz o mesmo. Vem desligado. Com ele ligado, quem vê seu perfil pode ver a prévia e assistir.
 - **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
@@ -133,7 +137,7 @@ O Preto é o da imagem lá em cima. Troque quando quiser, nas bolinhas da barra 
 |---|---|---|
 | Captura | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; redimensiona e converte na GPU, inclusive telas em HDR |
 | Vídeo | `src/encoder.rs` | H.264 pelo chip da GPU ou pelo processador (Media Foundation) |
-| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord. Clipes: com o Discord |
+| Som | `src/audio.rs`, `src/procs.rs` | Aplicativo: só o som dele. Tela inteira: som do PC sem o programa Discord. Clipes: com o Discord e, se você quiser, o microfone |
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |
 | Clipes | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Guarda os últimos segundos já comprimidos, vigia o atalho e salva em MP4 |
 | Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
