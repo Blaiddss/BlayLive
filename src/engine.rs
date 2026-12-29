@@ -64,6 +64,8 @@ impl Source {
 pub struct Status {
     pub step: Msg,
     pub link: Option<String>,
+    /// O endereço completo, sem o encurtador: é por ele que o Discord busca a prévia.
+    pub direct: Option<String>,
     pub error: Option<Msg>,
     pub notice: Option<(Instant, Msg)>,
     pub fps: f32,
@@ -227,6 +229,7 @@ fn link(sh: &Shared) {
         }
         let tunnel = slot.as_mut().unwrap();
         let long = format!("{}/{}", tunnel.url, sh.hub.code);
+        let direct = long.clone();
         let link = match tunnel::shorten(&long, &sh.hub.code) {
             Ok(short) => short.unwrap_or(long),
             Err(_) => {
@@ -237,7 +240,10 @@ fn link(sh: &Shared) {
                 long
             }
         };
-        sh.status.hold().link = Some(link);
+        {
+            let mut st = sh.status.hold();
+            (st.link, st.direct) = (Some(link), Some(direct));
+        }
         while !stopped() {
             if !tunnel.alive() {
                 sh.status.hold().error =

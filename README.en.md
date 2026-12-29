@@ -72,6 +72,7 @@ Who the app talks to over the internet:
 | On opening | Cloudflare | A request for a link address and a test to see if it answers |
 | When creating the short link | BlayLive's link shortener, hosted on Cloudflare | The code and the address of the stream |
 | While streaming | Whoever opens the link, through Cloudflare's network | The picture and sound you chose |
+| While streaming, only if you turn on the Discord option | Discord | The link, how many people are watching and one preview per minute |
 
 As with any internet access, these services receive your IP address. See the privacy policies of [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) and [Cloudflare](https://www.cloudflare.com/privacypolicy/).
 
@@ -88,6 +89,7 @@ As with any internet access, these services receive your IP address. See the pri
 - **One app or the whole screen.** In app mode, only that app's sound is sent. In full screen mode, the PC's sound is sent.
 - **Clips:** keeps the last 30 seconds, 1 minute, 5 minutes or any length you like (up to 20 minutes), of the entire screen or one window. A shortcut of one or two keys saves an MP4, even inside a game. Off by default.
 - **The Discord app is never in the stream sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser. Clips, which stay on your PC only, include Discord sound.
+- **On your Discord profile (PC only):** turn it on in Settings and, while you stream, your profile shows a preview, refreshed every minute, and a **Watch stream** button. Off by default. With it on, whoever sees your profile can see the preview and watch.
 - **Windows 10 and 11:** it works the same on both. On Windows 10, you need version 2004 or newer.
 - **Your way:** starts with the computer and keeps running in the taskbar arrow when closed, if you want.
 - **English or Portuguese,** switched on the spot.
@@ -130,6 +132,7 @@ Black is the one in the picture at the top. Switch any time with the dots in the
 | Clips | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Keeps the last seconds already compressed, watches the shortcut and saves an MP4 |
 | Updates | `src/update.rs` | Checks GitHub for a new version, downloads it, verifies the SHA-256 and replaces the `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (bundled) + our own link shortener (`servidor/`) |
+| Discord profile | `src/discord.rs` | Shows the preview and the watch button, talking to the Discord app open on the PC |
 | Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, in English and Portuguese |
 | Android | `android/` | The same Rust server, MP4 and clip buffer; Android screen, sound and encoder in Java |
 

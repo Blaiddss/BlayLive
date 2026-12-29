@@ -4,6 +4,7 @@
 mod audio;
 mod capture;
 mod clip;
+mod discord;
 mod encoder;
 mod engine;
 mod gfx;

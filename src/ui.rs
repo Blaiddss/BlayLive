@@ -4,7 +4,7 @@ use crate::capture::{self, Source, Target, Thumbnailer, THUMB};
 use crate::engine::{self, Device, Quality, Shared, Wanted};
 use crate::guard::{self, Hold};
 use crate::lang::{self, tr, Msg};
-use crate::{clip, encoder, gfx, msg, news, tray, update};
+use crate::{clip, discord, encoder, gfx, msg, news, tray, update};
 use eframe::egui;
 use egui::epaint::{Mesh, RectShape};
 use egui::text::{LayoutJob, TextWrapping};
@@ -193,6 +193,10 @@ pub struct App {
 
 /// A transmissão no ar, guardada fora da janela: se a janela falhar, ela continua.
 static ON_AIR: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+pub fn on_air() -> Option<Arc<Shared>> {
+    ON_AIR.hold().clone()
+}
+
 /// Vezes que a janela abriu.
 static OPENED: AtomicU32 = AtomicU32::new(0);
 /// A última janela falhou (e não foi fechada pela pessoa).
@@ -214,6 +218,7 @@ pub fn run() -> Result<(), String> {
     let is = |k: &str, v: &str| saved.lines().any(|l| l.split_once('=') == Some((k, v)));
     lang::set(if saved.contains("idioma=") { is("idioma", "en") } else { lang::english() });
     tray::KEEP.store(is("setinha", "1"), Relaxed);
+    discord::set(is("discord", "1"));
     // Os clipes voltam a gravar sozinhos, mesmo sem a janela.
     clip::apply(&clip::Config::load(&saved));
     // Ligando o PC, com a opção da setinha, a janela nem aparece.
@@ -573,9 +578,9 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\nnovidades={}\ndevice={device}\n{}",
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\ndiscord={}\nnovidades={}\ndevice={device}\n{}",
                     self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en"),
-                    tray::KEEP.load(Relaxed) as u8, capture::SHOW_ME.load(Relaxed) as u8, self.news_seen, self.clip.lines()
+                    tray::KEEP.load(Relaxed) as u8, capture::SHOW_ME.load(Relaxed) as u8, discord::on() as u8, self.news_seen, self.clip.lines()
                 ),
             );
         }
@@ -2026,6 +2031,15 @@ impl App {
         let note = tr("Dá para transmitir o próprio programa, e ele aparece na tela inteira", "Lets you stream the app itself, and it shows up on the entire screen");
         if Self::switch(ui, &p, dy, "aparecer", shown, tr("Mostrar o BlayLive em Tela e apps", "Show BlayLive in Screen and apps"), note) {
             show_me(!shown);
+            self.save();
+        }
+
+        ui.add_space(10.0);
+        let (p, dy) = cascade(self, ui, 5);
+        let show = discord::on();
+        let note = tr("No ar, seus amigos veem uma prévia e um botão para assistir", "While live, your friends see a preview and a button to watch");
+        if Self::switch(ui, &p, dy, "discord", show, tr("Mostrar a transmissão no perfil do Discord", "Show the stream on your Discord profile"), note) {
+            discord::set(!show);
             self.save();
         }
         ui.add_space(24.0);

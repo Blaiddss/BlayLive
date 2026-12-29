@@ -74,6 +74,8 @@ pub struct Hub {
     /// Vezes que alguém não conseguiu acompanhar o vídeo (internet lenta).
     pub drops: AtomicU32,
     pub bytes: AtomicUsize,
+    /// Prévia (JPEG) para o perfil do Discord; vazia com a opção desligada.
+    pub photo: Mutex<Option<Vec<u8>>>,
 }
 
 fn tagged(tag: u8, data: Vec<u8>) -> Message {
@@ -96,6 +98,7 @@ impl Hub {
             need_key: AtomicBool::new(false),
             drops: AtomicU32::new(0),
             bytes: AtomicUsize::new(0),
+            photo: Mutex::new(None),
         }
     }
 
@@ -334,7 +337,11 @@ fn serve(hub: Option<&Hub>, mut s: TcpStream) -> std::io::Result<()> {
             });
             Ok(())
         }
-        ("GET" | "HEAD", true, "", _) => reply(&mut s, method, "200 OK", "text/html", &PLAYER),
+        ("GET" | "HEAD", true, "", _) => reply(&mut s, method, "200 OK", "text/html", PLAYER.as_str()),
+        ("GET" | "HEAD", true, "previa.jpg", _) if hub.photo.hold().is_some() => {
+            let photo = hub.photo.hold().clone().unwrap_or_default();
+            reply(&mut s, method, "200 OK", "image/jpeg", photo)
+        }
         _ => reply(&mut s, method, "404 Not Found", "text/html", NOT_FOUND),
     }
 }
@@ -382,14 +389,16 @@ fn listen(hub: &Hub, back: &Feedback, s: TcpStream) {
     back.gone.store(true, Relaxed);
 }
 
-fn reply(s: &mut TcpStream, method: &str, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
+fn reply(s: &mut TcpStream, method: &str, status: &str, kind: &str, body: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let body = body.as_ref();
+    let charset = if kind.starts_with("text/") { "; charset=utf-8" } else { "" };
     write!(
         s,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Robots-Tag: noindex\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}{charset}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Robots-Tag: noindex\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
     if method != "HEAD" {
-        s.write_all(body.as_bytes())?;
+        s.write_all(body)?;
     }
     s.flush()
 }
@@ -415,6 +424,12 @@ mod tests {
         assert!(get(port, "/ping").ends_with("blaylive"));
         assert!(get(port, "/AAAAAA").starts_with("HTTP/1.1 404"));
         assert!(get(port, "/").starts_with("HTTP/1.1 404"));
+
+        // A prévia do Discord só existe com a opção ligada, e só com o código certo.
+        assert!(get(port, "/29KG9F/previa.jpg").starts_with("HTTP/1.1 404"));
+        *hub.photo.hold() = Some(b"foto".to_vec());
+        assert!(get(port, "/29KG9F/previa.jpg?n=2").ends_with("\r\n\r\nfoto"));
+        assert!(get(port, "/AAAAAA/previa.jpg").starts_with("HTTP/1.1 404"));
 
         // Parou e começou outra: mesma porta, código novo, link antigo morto.
         hub.close();

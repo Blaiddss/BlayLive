@@ -72,6 +72,7 @@ Com quem o programa fala pela internet:
 | Ao abrir | Cloudflare | O pedido de um endereço para o link e o teste para ver se ele responde |
 | Ao criar o link curto | Encurtador do BlayLive, hospedado na Cloudflare | O código e o endereço da transmissão |
 | Durante a transmissão | Quem abrir o link, pela rede da Cloudflare | A imagem e o som que você escolheu |
+| Durante a transmissão, só se você ligar a opção do Discord | Discord | O link, quantas pessoas assistem e uma prévia por minuto |
 
 Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP. Veja a política de privacidade do [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) e da [Cloudflare](https://www.cloudflare.com/privacypolicy/).
 
@@ -90,6 +91,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
 - **Clipes:** guarda os últimos 30 segundos, 1 minuto, 5 minutos ou o tempo que você quiser (até 20 minutos), da tela inteira ou de uma janela. Um atalho de uma ou duas teclas salva em MP4, mesmo dentro de um jogo. Já vem desligado.
 - **O programa Discord nunca vai no som da transmissão.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador. Nos clipes, que ficam só no seu PC, o som do Discord vai junto.
+- **No perfil do Discord (só no PC):** ligue em Configurações e, durante a transmissão, seu perfil mostra uma prévia, que muda a cada minuto, e o botão **Assistir transmissão**. Vem desligado. Com ele ligado, quem vê seu perfil pode ver a prévia e assistir.
 - **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
 - **Do seu jeito:** inicia com o computador e continua na setinha da barra de tarefas ao fechar, se você quiser.
 - **Português ou inglês,** trocado na hora.
@@ -132,6 +134,7 @@ O Preto é o da imagem lá em cima. Troque quando quiser, nas bolinhas da barra 
 | Clipes | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Guarda os últimos segundos já comprimidos, vigia o atalho e salva em MP4 |
 | Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
 | Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
+| Perfil do Discord | `src/discord.rs` | Mostra a prévia e o botão de assistir, falando com o Discord aberto no PC |
 | Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, em português e inglês |
 | Android | `android/` | O mesmo servidor, MP4 e fita de clipes em Rust; tela, som e codificador do Android em Java |
 

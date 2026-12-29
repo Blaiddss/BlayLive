@@ -15,6 +15,13 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [1, 8, 1],
+        news: &[(
+            "Novo em Configurações: mostrar a transmissão no perfil do Discord, com uma prévia e um botão para assistir. Vem desligado.",
+            "New in Settings: show the stream on your Discord profile, with a preview and a button to watch. Off by default.",
+        )],
+    },
+    Release {
         version: [1, 8, 0],
         news: &[
             (
