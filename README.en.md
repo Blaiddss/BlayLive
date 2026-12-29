@@ -89,7 +89,7 @@ As with any internet access, these services receive your IP address. See the pri
 - **One app or the whole screen.** In app mode, only that app's sound is sent. In full screen mode, the PC's sound is sent.
 - **Clips:** keeps the last 30 seconds, 1 minute, 5 minutes or any length you like (up to 20 minutes), of the entire screen or one window. A shortcut of one or two keys saves an MP4, even inside a game. Off by default.
 - **The Discord app is never in the stream sound.** Only it is muted: games, music and browsers go through normally, including Discord opened in a browser. Clips, which stay on your PC only, include Discord sound.
-- **On your Discord profile (PC only):** turn it on in Settings and, while you stream, your profile shows a preview, refreshed every minute, and a **Watch stream** button. Off by default. With it on, whoever sees your profile can see the preview and watch.
+- **On your Discord profile (PC only):** turn it on in Settings and, while you stream, your profile shows a preview, refreshed every minute, and a **Watch Live** button. Discord does not show the button on your own profile: for you, the **▶ Watch Live** line does the same. Off by default. With it on, whoever sees your profile can see the preview and watch.
 - **Windows 10 and 11:** it works the same on both. On Windows 10, you need version 2004 or newer.
 - **Your way:** starts with the computer and keeps running in the taskbar arrow when closed, if you want.
 - **English or Portuguese,** switched on the spot.

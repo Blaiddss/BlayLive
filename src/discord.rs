@@ -128,6 +128,10 @@ fn watch() {
     }
 }
 
+fn watch_live() -> &'static str {
+    tr("Assistir Live", "Watch Live")
+}
+
 /// As duas linhas do perfil, já em JSON. O título da janela não vai: pode ter algo pessoal.
 fn words(target: Target, viewers: usize) -> String {
     let what = if matches!(target, Target::Window(_)) {
@@ -136,17 +140,19 @@ fn words(target: Target, viewers: usize) -> String {
         tr("Transmitindo a tela", "Streaming the screen")
     };
     let state = match viewers {
-        0 => tr("Ao vivo agora", "Live now").to_string(),
-        n => format!("{} · {n} {}", tr("Ao vivo", "Live"), tr("assistindo", "watching")),
+        0 => format!("▶ {}", watch_live()),
+        n => format!("▶ {} · {n} {}", watch_live(), tr("assistindo", "watching")),
     };
     format!(r#""details":"{what}","state":"{state}""#)
 }
 
+/// O Discord não mostra o botão para o próprio dono do perfil, só para os outros. Por isso a
+/// prévia e o texto também levam à transmissão.
 fn activity(words: &str, image: &str, link: &str, since: u64, nonce: u32) -> String {
-    let (hint, button) = (tr("Prévia da transmissão", "Stream preview"), tr("Assistir transmissão", "Watch stream"));
+    let (hint, button) = (tr("Clique para assistir", "Click to watch"), watch_live());
     let pid = std::process::id();
     format!(
-        r#"{{"cmd":"SET_ACTIVITY","nonce":"{nonce}","args":{{"pid":{pid},"activity":{{"type":0,{words},"timestamps":{{"start":{since}}},"assets":{{"large_image":"{image}","large_text":"{hint}","small_image":"{ICON}","small_text":"BlayLive"}},"buttons":[{{"label":"{button}","url":"{link}"}}]}}}}}}"#
+        r#"{{"cmd":"SET_ACTIVITY","nonce":"{nonce}","args":{{"pid":{pid},"activity":{{"type":0,{words},"details_url":"{link}","state_url":"{link}","timestamps":{{"start":{since}}},"assets":{{"large_image":"{image}","large_text":"{hint}","large_url":"{link}","small_image":"{ICON}","small_text":"BlayLive"}},"buttons":[{{"label":"{button}","url":"{link}"}}]}}}}}}"#
     )
 }
 

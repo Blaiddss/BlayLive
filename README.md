@@ -91,7 +91,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
 - **Clipes:** guarda os últimos 30 segundos, 1 minuto, 5 minutos ou o tempo que você quiser (até 20 minutos), da tela inteira ou de uma janela. Um atalho de uma ou duas teclas salva em MP4, mesmo dentro de um jogo. Já vem desligado.
 - **O programa Discord nunca vai no som da transmissão.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador. Nos clipes, que ficam só no seu PC, o som do Discord vai junto.
-- **No perfil do Discord (só no PC):** ligue em Configurações e, durante a transmissão, seu perfil mostra uma prévia, que muda a cada minuto, e o botão **Assistir transmissão**. Vem desligado. Com ele ligado, quem vê seu perfil pode ver a prévia e assistir.
+- **No perfil do Discord (só no PC):** ligue em Configurações e, durante a transmissão, seu perfil mostra uma prévia, que muda a cada minuto, e o botão **Assistir Live**. O Discord não mostra o botão no seu próprio perfil: para você, a linha **▶ Assistir Live** faz o mesmo. Vem desligado. Com ele ligado, quem vê seu perfil pode ver a prévia e assistir.
 - **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
 - **Do seu jeito:** inicia com o computador e continua na setinha da barra de tarefas ao fechar, se você quiser.
 - **Português ou inglês,** trocado na hora.
