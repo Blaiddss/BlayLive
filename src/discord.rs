@@ -1,5 +1,5 @@
 //! Mostra a transmissão no perfil do Discord (Rich Presence): prévia e botão para assistir.
-//! Vem desligado. Conversa só com o Discord aberto neste PC, sem senha nem login: ele mesmo busca
+//! Vem ligado. Conversa só com o Discord aberto neste PC, sem senha nem login: ele mesmo busca
 //! a prévia pelo link da transmissão. Ao parar, desligar ou fechar o BlayLive, tudo some do perfil.
 use crate::capture::{Target, Thumbnailer, THUMB};
 use crate::guard::{self, Hold};
@@ -68,9 +68,9 @@ fn watch() {
         std::thread::sleep(Duration::from_millis(500));
         let live = crate::ui::on_air().and_then(|s| {
             let st = s.status();
-            Some((st.link?, st.direct?, s)).filter(|_| st.error.is_none())
+            Some((st.link?, s)).filter(|_| st.error.is_none())
         });
-        let Some((link, direct, s)) = live else {
+        let Some((link, s)) = live else {
             // Fechar a conexão tira tudo do perfil.
             (pipe, shown, thumbs) = (None, None, None);
             continue;
@@ -106,12 +106,15 @@ fn watch() {
             }
             if let Some(jpg) = thumbs.as_mut().and_then(|t| t.shot(target)).and_then(|px| jpeg(&px, THUMB).ok()) {
                 *s.hub.photo.hold() = Some(jpg);
+                s.hub.photo_new.store(true, SeqCst);
+                // Dá tempo de a prévia chegar ao servidor antes de o Discord buscar.
+                std::thread::sleep(Duration::from_millis(800));
                 now.photos += 1;
             }
             now.photo_at = Instant::now();
         }
         // O número no fim faz o Discord buscar a imagem nova em vez de repetir a guardada.
-        let image = if now.photos > 0 { format!("{direct}/previa.jpg?n={}", now.photos) } else { ICON.into() };
+        let image = if now.photos > 0 { format!("{link}/previa.jpg?n={}", now.photos) } else { ICON.into() };
         let sent = p.show(&text, &image, &link, now.since);
         now.text = text;
         now.at = Instant::now();
@@ -125,6 +128,7 @@ fn watch() {
     }
     if let Some(s) = crate::ui::on_air() {
         *s.hub.photo.hold() = None;
+        s.hub.photo_new.store(true, SeqCst);
     }
 }
 

@@ -35,6 +35,8 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         aberta = true;
+        // Até a 1.9.1 o link usava um endereço guardado aqui.
+        for (java.io.File f : new java.io.File[]{new java.io.File(getNoBackupFilesDir(), "tunel.json"), new java.io.File(getFilesDir(), "tunnel.yml")}) f.delete();
         if (b != null) pedido = b.getInt("pedido", -1);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(0);
@@ -73,29 +75,19 @@ public final class MainActivity extends Activity {
     /** Com o BlayLive na frente, o botão flutuante sai de cima dos botões daqui. */
     static volatile boolean naTela;
     private static void naTela(boolean sim) { naTela = sim; Servico s = Servico.eu; if (s != null) s.mostrar(); }
-    // O link demora uns segundos para nascer: a espera corre enquanto a pessoa escolhe.
     @Override protected void onStart() {
         super.onStart();
         naTela(true);
         Atualizar.olhar();
-        v.removeCallbacks(guardarLink);
-        new Thread(() -> { try {
-            Tunel.garantir(Nucleo.porta(), p -> {}, () -> !aberta && !Servico.live);
-            for (long inicio = System.currentTimeMillis(); aberta && !Servico.live && Tunel.vivo() && !Tunel.pronto() && System.currentTimeMillis() - inicio < Tunel.PACIENCIA; ) Thread.sleep(Tunel.PERGUNTA);
-        } catch (Exception e) { Nucleo.anotar("preparar link: " + e.getMessage()); } }, "preparar link").start();
     }
-    // Fora da tela e sem nada ligado, não gasta bateria com o link.
-    private final Runnable guardarLink = () -> { if (Servico.eu == null) new Thread(Tunel::fechar).start(); };
-    @Override protected void onStop() { super.onStop(); naTela(false); v.postDelayed(guardarLink, 60_000); }
+    @Override protected void onStop() { super.onStop(); naTela(false); }
     @Override protected void onResume() { super.onResume(); v.onResume(); }
     @Override protected void onPause() { super.onPause(); v.onPause(); }
 
     @Override protected void onDestroy() {
         super.onDestroy();
         aberta = false;
-        v.removeCallbacks(guardarLink);
         v.destroy();
-        if (Servico.eu == null) new Thread(Tunel::fechar).start();
     }
 
     private void ligar(int q) {

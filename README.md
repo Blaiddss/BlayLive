@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 27 MB<br><a href="../../releases/download/android-v1.9.1/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 10 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 9 MB<br><a href="../../releases/download/android-v2.0.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 1 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -68,8 +68,8 @@ Baixe sempre por esta página.
 - Só o que você escolhe é transmitido, e só enquanto a transmissão está no ar. O vídeo passa pela rede da Cloudflare até quem abriu o link.
 - Os clipes ficam só no seu PC. Com eles ligados, os últimos segundos ficam na memória (os clipes longos usam também arquivos temporários) e vão sendo apagados. Só vira vídeo quando você aperta o atalho.
 - O microfone só abre com os clipes ligados e depois que você escolhe um. A sua voz fica só nos clipes.
-- O link curto guarda apenas o código e o endereço da transmissão, e some em 24 horas.
-- O endereço do túnel fica salvo no seu aparelho e volta se você abrir de novo em poucos minutos. O código muda a cada transmissão, e o antigo deixa de funcionar.
+- O vídeo passa pelo servidor do BlayLive, na Cloudflare, e não é gravado. O servidor guarda só o código do link e, com a opção do Discord ligada, a prévia do momento. Tudo é apagado quando a transmissão acaba.
+- O código do link muda a cada transmissão, e o antigo deixa de funcionar.
 - Para remover, apague o `BlayLive.exe` e a pasta `%LOCALAPPDATA%\BlayLive`. No Android, desinstale como qualquer aplicativo.
 
 Com quem o programa fala pela internet:
@@ -78,10 +78,10 @@ Com quem o programa fala pela internet:
 |---|---|---|
 | Ao abrir e a cada 6 horas (só no PC) | GitHub | Uma consulta para saber se há versão nova. O download só começa se você clicar em atualizar |
 | Ao abrir, no máximo uma vez por hora (só Android) | Site do BlayLive (GitHub Pages) | Consulta se há versão nova. O download só começa se você tocar em atualizar, e vem do GitHub |
-| Ao abrir | Cloudflare | O pedido de um endereço para o link e o teste para ver se ele responde |
-| Ao criar o link curto | Encurtador do BlayLive, hospedado na Cloudflare | O código e o endereço da transmissão |
-| Durante a transmissão | Quem abrir o link, pela rede da Cloudflare | A imagem e o som que você escolheu |
-| Durante a transmissão, só se você ligar a opção do Discord | Discord | O link, quantas pessoas assistem e uma prévia por minuto |
+| Com o programa aberto | Servidor do BlayLive, na Cloudflare | Uma pergunta para saber se os servidores estão disponíveis |
+| Durante a transmissão | Servidor do BlayLive, na Cloudflare | O código do link, e a imagem e o som quando alguém está assistindo |
+| Durante a transmissão | Quem abrir o link, pelo servidor | A imagem e o som que você escolheu |
+| Durante a transmissão, com a opção do Discord ligada | Discord | O link, quantas pessoas assistem e uma prévia por minuto |
 
 Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP. Veja a política de privacidade do [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) e da [Cloudflare](https://www.cloudflare.com/privacypolicy/).
 
@@ -100,7 +100,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Um app ou a tela toda.** No modo aplicativo, só vai o som dele. Na tela inteira, vai o som do PC.
 - **Clipes:** guarda os últimos 30 segundos, 1 minuto, 5 minutos ou o tempo que você quiser (até 20 minutos), da tela inteira ou de uma janela. Um atalho de uma ou duas teclas salva em MP4, mesmo dentro de um jogo. Dá para gravar a sua voz junto, com volumes separados. Já vem desligado.
 - **O programa Discord nunca vai no som da transmissão.** Só ele fica mudo: jogos, músicas e navegadores saem normalmente, inclusive o Discord aberto no navegador. Nos clipes, que ficam só no seu PC, o som do Discord vai junto.
-- **No perfil do Discord (só no PC):** ligue em Configurações e, durante a transmissão, seu perfil mostra uma prévia, que muda a cada minuto, e o botão **Assistir Live**. O Discord não mostra o botão no seu próprio perfil: para você, a linha **▶ Assistir Live** faz o mesmo. Vem desligado. Com ele ligado, quem vê seu perfil pode ver a prévia e assistir.
+- **No perfil do Discord (só no PC):** durante a transmissão, seu perfil mostra uma prévia, que muda a cada minuto, e o botão **Assistir Live**. O Discord não mostra o botão no seu próprio perfil: para você, a linha **▶ Assistir Live** faz o mesmo. Vem ligado: quem vê seu perfil pode ver a prévia e assistir. Para desligar, vá em Configurações.
 - **Windows 10 e 11:** funciona do mesmo jeito nos dois. No Windows 10, precisa da versão 2004 ou mais nova.
 - **Do seu jeito:** inicia com o computador e continua na setinha da barra de tarefas ao fechar, se você quiser.
 - **Português ou inglês,** trocado na hora.
@@ -109,7 +109,7 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Qualidade:** 720p30, 1080p60, 1440p120 ou personalizada, até 4K e 120 fps.
 - **GPU ou processador,** você escolhe quem faz o trabalho.
 - **Troca no ar:** mude de janela, qualidade ou GPU/CPU sem parar. O link continua o mesmo.
-- **Link novo a cada transmissão:** ao parar, o antigo deixa de funcionar.
+- **O link abre na hora,** e muda a cada transmissão: ao parar, o antigo deixa de funcionar. Um aviso mostra se os servidores estão disponíveis.
 - **Tempo real:** cada quadro aparece assim que chega, sem gravar nem guardar o vídeo. Se a internet de alguém falhar, ele pula para o agora em vez de ficar atrasado.
 - **Player simples,** em português ou inglês conforme o navegador de quem assiste: volume até 300%, tela cheia e miniplayer.
 - **Leve na placa de vídeo:** só processa imagem nova. O que se repete na tela não gasta de novo.
@@ -142,20 +142,20 @@ O Preto é o da imagem lá em cima. Troque quando quiser, nas bolinhas da barra 
 | Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Vídeo por WebSocket, aberto quadro a quadro (WebCodecs) e com player comum de reserva |
 | Clipes | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Guarda os últimos segundos já comprimidos, vigia o atalho e salva em MP4 |
 | Atualização | `src/update.rs` | Vê se há versão nova no GitHub, baixa, confere o SHA-256 e troca o `.exe` |
-| Link | `src/tunnel.rs` | Cloudflare Tunnel (embutido) + encurtador próprio (`servidor/`) |
+| Link | `src/relay.rs`, `src/net.rs`, `servidor/worker.js` | Manda o vídeo uma vez só ao servidor, que entrega a quem assiste |
 | Perfil do Discord | `src/discord.rs` | Mostra a prévia e o botão de assistir, falando com o Discord aberto no PC |
 | Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, em português e inglês |
-| Android | `android/` | O mesmo servidor, MP4 e fita de clipes em Rust; tela, som e codificador do Android em Java |
+| Android | `android/` | O mesmo caminho do link, MP4 e fita de clipes em Rust; tela, som e codificador do Android em Java |
 
-O link abre junto com o programa (uns 10 segundos) e é testado pela internet antes de aparecer. Ele fica assim: `live.blay.workers.dev/29KG9F` (encurtador próprio, veja `servidor/LEIA-ME.md`). Se o encurtador falhar, aparece o completo: `palavras.trycloudflare.com/29KG9F`.
+O link fica assim: `live.blay.workers.dev/29KG9F`. O endereço é sempre o mesmo e já existe, então não há nada para esperar: quem clica já entra. Se a internet de quem transmite cair, a transmissão volta sozinha no mesmo link (veja `servidor/LEIA-ME.md`).
 
 O código do link muda a cada transmissão. Trocar de tela, qualidade ou GPU/CPU no ar **não** muda o link.
 
 ## Compilar
 
-Precisa do Rust (`stable-x86_64-pc-windows-gnu`) e do cloudflared, que não está no repositório: baixe o `cloudflared-windows-amd64.exe` da [versão 2026.12.2](https://github.com/cloudflare/cloudflared/releases/tag/2026.12.2) e salve como `assets/cloudflared.exe`.
+Precisa do Rust (`stable-x86_64-pc-windows-gnu`).
 
-Se for distribuir a sua própria versão, use o seu encurtador: troque o endereço em `servidor/endereco.txt` (ou deixe vazio para usar o link completo).
+Se for distribuir a sua própria versão, use o seu servidor: publique o de `servidor/` na sua conta e troque o endereço em `servidor/endereco.txt`.
 
 ```powershell
 .\build.ps1            # gera BlayLive.exe na pasta do projeto
@@ -169,9 +169,8 @@ Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 
 ## Limites conhecidos
 
-- O link aparece na hora, mas a Cloudflare pode levar alguns minutos para liberar o endereço. Quem abrir antes espera em uma página que entra sozinha. Com o BlayLive aberto, o endereço continua pronto; fechado por mais de uns 10 minutos, a Cloudflare apaga e a espera volta. No PC, ligue **Iniciar com o computador** e **Continuar aberto ao fechar** para evitar isso.
-- O túnel gratuito da Cloudflare (sem conta) é feito para testes: não tem garantia de funcionamento e tem limite de uso. Para distribuir o programa a muita gente, use domínio e servidor próprios: só `src/tunnel.rs` precisa mudar.
-- Quem transmite envia o vídeo para cada espectador: a internet de envio limita quantas pessoas assistem (1080p60 usa uns 8 Mbps por pessoa).
+- O servidor usa o plano grátis da Cloudflare, dividido entre todos que usam o BlayLive: umas 20 horas de transmissão com alguém assistindo por dia, somando todo mundo (menos quando há muitos espectadores). Se acabar, o programa mostra **Servidores indisponíveis**, e tudo volta às 21h de Brasília.
+- Quem transmite envia o vídeo uma vez só: 1080p60 usa uns 8 Mbps de upload, não importa quantas pessoas assistam.
 - O atraso nunca é zero: a imagem precisa ser comprimida e viajar pela internet até quem assiste. Quanto mais longe e pior a conexão, maior ele fica.
 - Com o Discord aberto **dentro do navegador**, a chamada dele vai na transmissão junto com o som do navegador.
 - Duas janelas do mesmo navegador compartilham o som.
@@ -180,4 +179,4 @@ Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 
 ## Licença
 
-Código aberto, licença [MIT](LICENSE). Partes de terceiros em `licenses/`: cloudflared (Apache 2.0) e fonte Archivo (OFL).
+Código aberto, licença [MIT](LICENSE). Partes de terceiros em `licenses/`: fonte Archivo (OFL).

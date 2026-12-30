@@ -1,6 +1,6 @@
 [package]
 name = "blaylive"
-version = "1.9.2"
+version = "2.0.0"
 edition = "2021"
 description = "BlayLive - transmissão de tela e áudio"
 
@@ -13,7 +13,7 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "acce
 egui = "0.38"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
-miniz_oxide = "0.8"
+native-tls = "0.2"
 raw-window-handle = "0.6"
 
 [dependencies.windows]
@@ -33,9 +33,6 @@ version = "0.3"
 
 [dependencies.windows-core]
 version = "0.62"
-
-[build-dependencies]
-miniz_oxide = "0.8"
 
 [profile.release]
 opt-level = 3

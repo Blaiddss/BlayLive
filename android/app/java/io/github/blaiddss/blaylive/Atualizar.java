@@ -36,7 +36,7 @@ final class Atualizar {
         if (feito >= 0 || olhou != 0 && agora - olhou < 3_600_000_000_000L) return;
         new Thread(() -> {
             try {
-                Matcher m = LINHA.matcher(Tunel.pedir("GET", ONDE, "text/plain", null, 10));
+                Matcher m = LINHA.matcher(Rede.pedir(ONDE, "text/plain", 10));
                 if (!m.find()) return;
                 olhou = agora;
                 if (feito >= 0) return;

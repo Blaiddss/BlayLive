@@ -1,6 +1,6 @@
 # Monta o APK do BlayLive. Uso: .\android\build.ps1 [-Emulador]
-# As ferramentas (JDK, SDK, NDK, cloudflared para Android) ficam em ferramentas-android, fora do repositório.
-param([switch]$Emulador, [string]$Versao = '1.9.1', [int]$Numero = 10901)
+# As ferramentas (JDK, SDK, NDK) ficam em ferramentas-android, fora do repositório.
+param([switch]$Emulador, [string]$Versao = '2.0.0', [int]$Numero = 20000)
 $raiz = Split-Path $PSScriptRoot; $f = "$raiz\ferramentas-android"; $sdk = "$f\sdk"; $bt = "$sdk\build-tools\36.1.0"; $app = "$PSScriptRoot\app"
 $w = "$f\montagem"; Remove-Item $w -Recurse -Force -ErrorAction Ignore; New-Item -ItemType Directory -Force "$w\gen", "$w\classes", "$w\apk", "$w\assets" | Out-Null
 $env:JAVA_HOME = "$f\jdk"; $env:Path = "$f\jdk\bin;$HOME\.cargo\bin;$raiz\tools\dlltool\target\release;$env:Path"; $env:CARGO_TARGET_DIR = "$f\alvo"
@@ -14,7 +14,7 @@ foreach ($t in $tipos) {
     $env:CARGO_ENCODED_RUSTFLAGS = "-Clink-arg=--target=${alvo}29${sep}-Clink-arg=-Wl,-z,max-page-size=16384${sep}--remap-path-prefix=$HOME\.cargo=cargo${sep}--remap-path-prefix=$raiz=blaylive${sep}--remap-path-prefix=$HOME=home"
     cargo build --release --manifest-path "$PSScriptRoot\nucleo\Cargo.toml" --target $alvo; Falhou 'motor'
     New-Item -ItemType Directory -Force "$w\apk\lib\$($t[1])" | Out-Null
-    Copy-Item "$f\alvo\$alvo\release\libblaylive.so", "$f\saida\$($t[1])\libcloudflared.so" "$w\apk\lib\$($t[1])"
+    Copy-Item "$f\alvo\$alvo\release\libblaylive.so" "$w\apk\lib\$($t[1])"
 }
 Copy-Item "$app\assets\*" "$w\assets"; Copy-Item "$raiz\assets\Archivo.ttf", "$raiz\servidor\endereco.txt" "$w\assets"
 & "$bt\aapt2.exe" compile --dir "$app\res" -o "$w\res.zip"; Falhou 'recursos'

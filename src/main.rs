@@ -19,7 +19,8 @@ mod procs;
 mod server;
 mod tape;
 mod tray;
-mod tunnel;
+mod net;
+mod relay;
 mod ui;
 mod update;
 mod hdr;
@@ -176,10 +177,10 @@ fn headless(args: &[String]) {
         std::thread::sleep(Duration::from_secs(1));
         let s = sh.status();
         say(format!(
-            "{i}s {} link={:?} abrindo={} v={} {:.0}fps {:.1}Mbps enc={:.0} {} erro={:?} aviso={:?}",
+            "{i}s {} link={:?} fora={} v={} {:.0}fps {:.1}Mbps enc={:.0} {} erro={:?} aviso={:?}",
             s.step,
             s.link,
-            s.opening,
+            s.down,
             sh.hub.viewers(),
             s.fps,
             s.mbps,

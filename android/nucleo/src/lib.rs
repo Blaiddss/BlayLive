@@ -6,6 +6,8 @@ mod h264;
 #[path = "../../../src/mp4.rs"]
 #[allow(dead_code)]
 mod mp4;
+#[path = "../../../src/relay.rs"]
+mod relay;
 #[path = "../../../src/server.rs"]
 #[allow(dead_code)]
 mod server;
@@ -18,7 +20,7 @@ use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 use server::Hub;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use tape::{Format, Tape};
 
@@ -176,6 +178,27 @@ native!(Java_io_github_blaiddss_blaylive_Nucleo_abrir, (code: JString) -> jint, 
         port
     })
     .unwrap_or(0)
+});
+
+/// 0 = conectando, 1 = no ar, 2 = sem conexão, tentando de novo, 3 = código em uso.
+static LINK: Mutex<Option<Arc<AtomicU8>>> = Mutex::new(None);
+
+// Põe a transmissão aberta no link. `port` = a ponte segura do Java (`Rede.java`).
+native!(Java_io_github_blaiddss_blaylive_Nucleo_link, (port: jint, key: JString), |env| {
+    let key = text(&mut env, &key);
+    let state = Arc::new(AtomicU8::new(0));
+    *LINK.hold() = Some(state.clone());
+    if let Some(hub) = hub() {
+        guard::spawn("link", move || {
+            relay::run(&hub, &key, || std::net::TcpStream::connect(("127.0.0.1", port as u16)), |e| {
+                state.store(match e { relay::Event::Up => 1, relay::Event::Down => 2, relay::Event::Taken => 3 }, Relaxed);
+            });
+        });
+    }
+});
+
+native!(Java_io_github_blaiddss_blaylive_Nucleo_linkEstado, () -> jint, |env| {
+    LINK.hold().as_ref().map_or(0, |s| s.load(Relaxed) as jint)
 });
 
 native!(Java_io_github_blaiddss_blaylive_Nucleo_fechar, (), |env| {

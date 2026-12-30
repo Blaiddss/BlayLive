@@ -24,6 +24,8 @@ const SOFT: Color32 = Color32::from_rgb(216, 216, 221);
 const LIVE: Color32 = Color32::from_rgb(255, 68, 56);
 /// A cor dos clipes, em todos os temas: não se confunde com o vermelho da transmissão.
 const CLIP: Color32 = Color32::from_rgb(255, 186, 73);
+/// Tudo certo com os servidores.
+const GOOD: Color32 = Color32::from_rgb(62, 207, 122);
 
 /// Cores do programa: quanto de vermelho, verde e azul a luz do fundo tem.
 const THEMES: [(&str, &str, [f32; 3]); 5] = [
@@ -221,7 +223,9 @@ pub fn run() -> Result<(), String> {
     let is = |k: &str, v: &str| saved.lines().any(|l| l.split_once('=') == Some((k, v)));
     lang::set(if saved.contains("idioma=") { is("idioma", "en") } else { lang::english() });
     tray::KEEP.store(is("setinha", "1"), Relaxed);
-    discord::set(is("discord", "1"));
+    // Vem ligado. Até a 1.9.2 vinha desligado e se chamava "discord": quem atualiza também começa ligado,
+    // e a janela de novidades conta onde desligar.
+    discord::set(!is("perfil", "0"));
     // Os clipes voltam a gravar sozinhos, mesmo sem a janela.
     clip::apply(&clip::Config::load(&saved));
     // Ligando o PC, com a opção da setinha, a janela nem aparece.
@@ -584,7 +588,7 @@ impl App {
             let _ = std::fs::write(
                 p,
                 format!(
-                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\ndiscord={}\nnovidades={}\ndevice={device}\n{}",
+                    "preset={}\nres={}\nfps={}\ncursor={}\ntema={}\nidioma={}\nsetinha={}\naparecer={}\nperfil={}\nnovidades={}\ndevice={device}\n{}",
                     self.preset, self.custom_res, self.custom_fps, self.cursor as u8, self.theme, tr("pt", "en"),
                     tray::KEEP.load(Relaxed) as u8, capture::SHOW_ME.load(Relaxed) as u8, discord::on() as u8, self.news_seen, self.clip.lines()
                 ),
@@ -1575,9 +1579,19 @@ impl App {
     fn hero(&mut self, ui: &mut Ui, r: Rect) {
         let pad = 24.0;
         let (p, back) = self.backdrop(ui, r, self.source.as_ref().map(|s| s.target));
-        tag(&p, r.min + vec2(pad, pad + 2.0), tr("Transmissão", "Stream"), Some(LIVE), back);
+        let first = tag(&p, r.min + vec2(pad, pad + 2.0), tr("Transmissão", "Stream"), Some(LIVE), back);
 
         let status = self.session.as_ref().map(|s| (s.status(), s.hub.viewers()));
+        // No ar, vale a conexão da própria transmissão; fora dele, a última resposta dos servidores.
+        let ok = match &status {
+            Some((st, _)) if st.down => Some(false),
+            Some((st, _)) if st.link.is_some() => Some(true),
+            _ => crate::net::online(),
+        };
+        if let Some(ok) = ok {
+            let text = if ok { tr("Servidores disponíveis", "Servers available") } else { tr("Servidores indisponíveis", "Servers unavailable") };
+            tag(&p, pos2(first.max.x + 8.0, first.min.y), text, Some(if ok { GOOD } else { LIVE }), back);
+        }
         if let Some((st, _)) = &status {
             if st.link.is_some() && self.link_since.is_none() {
                 self.link_since = Some(Instant::now());
@@ -1600,8 +1614,8 @@ impl App {
             }
             if on_air {
                 put(format!("{viewers} {}", tr("assistindo", "watching")), None);
-                if st.opening {
-                    put(tr("Abrindo o link, pode levar minutos", "Opening the link, it can take minutes").into(), Some(CLIP));
+                if st.down {
+                    put(tr("Reconectando", "Reconnecting").into(), Some(CLIP));
                 } else {
                     put(tr("AO VIVO", "LIVE").into(), Some(LIVE));
                 }

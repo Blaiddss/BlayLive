@@ -58,8 +58,8 @@ public final class Servico extends Service {
 
     static volatile Servico eu;
     static volatile boolean live, clipe, salvando;
-    /** O link já pode ser enviado, mas quem abrir ainda espera o endereço existir na internet. */
-    private static volatile boolean abrindo;
+    /** A conexão com os servidores do link caiu; ela volta sozinha. */
+    private static volatile boolean fora;
     private static volatile String passo = "", link = "", erro = "", recado = "", ultimo = "", ultimoErro = "";
     private static volatile Uri ultimoArquivo;
     private static volatile long desde, recadoEm, ultimoEm;
@@ -88,7 +88,8 @@ public final class Servico extends Service {
     static JSONObject estado() throws JSONException {
         long agora = System.currentTimeMillis();
         JSONObject o = new JSONObject();
-        o.put("live", live).put("clipe", clipe).put("capturando", eu != null && eu.projecao != null).put("passo", passo).put("link", link).put("abrindo", abrindo).put("erro", erro);
+        o.put("live", live).put("clipe", clipe).put("capturando", eu != null && eu.projecao != null).put("passo", passo).put("link", link).put("fora", live && fora).put("erro", erro);
+        o.put("servidores", live && fora ? 2 : live && !link.isEmpty() ? 1 : Rede.servidores());
         o.put("recado", agora - recadoEm < 6000 ? recado : "").put("desde", desde).put("agora", agora);
         o.put("fps", Math.round(fps)).put("mbps", Math.round(mbps * 10) / 10.0).put("assistindo", live ? Nucleo.assistindo() : 0);
         o.put("tem", clipe ? Math.floor(Nucleo.fitaTem()) : 0).put("salvando", salvando).put("semVolume", clipe && Som.semVolume());
@@ -234,14 +235,14 @@ public final class Servico extends Service {
         falhas[q] = 0;
         boolean comSom = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         if (q == Nucleo.LIVE) {
-            String codigo = Tunel.codigo();
+            String codigo = Rede.codigo();
             int porta = Nucleo.abrir(codigo);
             if (porta == 0) { erro = tr("Não consegui abrir o servidor.", "Could not start the server."); if (!clipe) tudo(); return; }
-            link = ""; abrindo = false; fps = mbps = 0; passo = tr("Preparando", "Getting ready");
+            link = ""; fora = false; fps = mbps = 0; passo = tr("Preparando", "Getting ready");
             desde = System.currentTimeMillis();
             live = true;
             int vez = ++vezLive;
-            new Thread(() -> publicar(porta, codigo, vez), "link").start();
+            new Thread(() -> publicar(codigo, vez), "link").start();
             acordado.acquire();
         } else {
             long total = memoria();
@@ -264,7 +265,7 @@ public final class Servico extends Service {
 
     private void desligar(int q) {
         if (ligado(q)) {
-            if (q == Nucleo.LIVE) { live = false; vezLive++; link = passo = ""; abrindo = false; Nucleo.fechar(); if (acordado.isHeld()) acordado.release(); }
+            if (q == Nucleo.LIVE) { live = false; vezLive++; link = passo = ""; fora = false; Nucleo.fechar(); if (acordado.isHeld()) acordado.release(); }
             else clipe = false;
             if (som[q] != null) { som[q].parar(); som[q] = null; }
             try { if (imagem != null) imagem.saida(q, 0, 0, false); } catch (Exception e) { Nucleo.anotar("parar: " + e); }
@@ -323,39 +324,25 @@ public final class Servico extends Service {
 
     // ---------- link
 
-    /** Mostra o link curto assim que ele existe; quem abrir cedo demais espera em uma página que entra sozinha (servidor/worker.js). */
-    private void publicar(int porta, String codigo, int vez) {
-        String ruim = "", completo = null;
-        for (int n = 0; n < 3 && completo == null && vez == vezLive; n++) {
-            try {
-                completo = Tunel.garantir(porta, p -> { if (vez == vezLive) passo = p; }, () -> vez != vezLive) + "/" + codigo;
-            } catch (Exception e) {
-                ruim = String.valueOf(e.getMessage());
-                if (Tunel.limite) break;
-                try { Thread.sleep(1000); } catch (InterruptedException x) { return; }
-            }
-        }
-        if (vez != vezLive) return;
-        if (completo == null) { Nucleo.anotar("link: " + ruim); erro = tr("Não consegui criar o link: ", "Could not create the link: ") + ruim; return; }
-        String curto = Tunel.encurtar(completo, codigo);
-        if (vez != vezLive) return;
-        if (curto == null) recado(tr("O encurtador não respondeu, então desta vez o link é o completo.", "The link shortener did not answer, so this time you get the full link."));
-        boolean pronto = Tunel.conferido();
-        passo = tr("Liberando o link", "Activating the link");
-        // O completo só serve depois que o endereço existe: antes disso, daria erro para quem abre.
-        if (curto != null) link = curto; else if (pronto) link = completo;
-        abrindo = !pronto;
-        tela.post(this::mostrar);
+    /** Põe a transmissão no link e a mantém lá (src/relay.rs). Se a internet cair, volta sozinha no mesmo link. */
+    private void publicar(String codigo, int vez) {
         try {
-            for (long inicio = System.currentTimeMillis(); vez == vezLive; Thread.sleep(pronto ? 500 : Tunel.PERGUNTA)) {
-                if (!Tunel.vivo()) { link = ""; abrindo = false; erro = tr("O link caiu. Pare e comece de novo para gerar outro.", "The link went down. Stop and start again to get a new one."); return; }
-                if (pronto) continue;
-                pronto = Tunel.pronto();
-                if (vez != vezLive) return;
-                if (pronto) { if (curto == null) link = completo; abrindo = false; tela.post(this::mostrar); }
-                else if (System.currentTimeMillis() - inicio > Tunel.PACIENCIA) { link = ""; abrindo = false; Tunel.esquecer(); Tunel.fechar(); erro = tr("O endereço do link não ficou pronto. Pare e comece de novo.", "The link address never got ready. Stop and start again."); return; }
+            passo = tr("Criando o link", "Creating the link");
+            Nucleo.link(Rede.ponte(), Rede.chave());
+            for (int antes = 0; vez == vezLive; Thread.sleep(antes == 1 ? 500 : 60)) {
+                int agora = Nucleo.linkEstado();
+                if (vez != vezLive || agora == antes) continue;
+                antes = agora;
+                fora = agora == 2;
+                if (agora == 1) { link = "https://" + Rede.site() + "/" + codigo; tela.post(this::mostrar); }
+                else if (agora == 2) passo = tr("Sem resposta, tentando de novo", "No answer, trying again");
+                else if (agora == 3) { erro = tr("Não consegui criar o link. Pare e comece de novo.", "Could not create the link. Stop and start again."); return; }
             }
-        } catch (InterruptedException fim) { }
+        } catch (InterruptedException fim) {
+        } catch (Exception e) {
+            Nucleo.anotar("link: " + e);
+            if (vez == vezLive) erro = tr("Não consegui criar o link: ", "Could not create the link: ") + e.getMessage();
+        }
     }
     // ---------- clipes
 
@@ -527,6 +514,5 @@ public final class Servico extends Service {
         fita.shutdown();
         discos.shutdown();
         eu = null;
-        if (!MainActivity.aberta) Tunel.fechar();
     }
 }

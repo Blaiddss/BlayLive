@@ -336,7 +336,7 @@ const find=(b,s)=>{for(let i=4;i<b.length-4;i++)if(b[i]===s.charCodeAt(0)&&b[i+1
 const send=t=>{if(ws?.readyState===1)ws.send(t)};
 // Conta ao BlayLive até onde o vídeo chegou: se a internet ficar para trás, ele pula para o agora.
 function ack(t){got=t;tell()}
-function tell(){const n=performance.now();if(got!==null&&n-lastAck>40){lastAck=n;send('a'+got);got=null}}
+function tell(){const n=performance.now();if(got!==null&&n-lastAck>500){lastAck=n;send('a'+got);got=null}}
 async function choose(){
   const forced=new URLSearchParams(location.search).get('modo');
   try{
@@ -344,6 +344,13 @@ async function choose(){
     const[a,b]=await Promise.all([VideoDecoder.isConfigSupported({codec:'avc1.64002A',codedWidth:1920,codedHeight:1080}),AudioDecoder.isConfigSupported(AAC)]);
     if(a.supported&&b.supported)engine=direct;
   }catch(e){console.warn(e)}
+}
+function take(d){
+  const b=d.subarray(1);
+  if(d[0]===1)last.v=b;else if(d[0]===2)last.a=b;
+  for(const x of twin?[engine,direct]:[engine]){
+    if(d[0]===1){x.start();x.init(b)}else if(d[0]===2)x.audioInit?.(b);
+    else if(d[0]===3)x.video(b);else x.sound(b)}
 }
 function connect(){
   if(ended)return;
@@ -357,11 +364,10 @@ function connect(){
       else if(m.t==='end'){ended=true;finish()}
       return}
     bytes+=e.data.byteLength;
-    const d=new Uint8Array(e.data),b=d.subarray(1);
-    if(d[0]===1)last.v=b;else if(d[0]===2)last.a=b;
-    for(const x of twin?[engine,direct]:[engine]){
-      if(d[0]===1){x.start();x.init(b)}else if(d[0]===2)x.audioInit?.(b);
-      else if(d[0]===3)x.video(b);else x.sound(b)}
+    const d=new Uint8Array(e.data);
+    if(d[0]!==5)take(d);
+    // Pacote: vários quadros e sons em uma mensagem só, cada um com o seu tamanho na frente.
+    else for(let i=10;i+4<=d.length;){const n=(d[i]<<24|d[i+1]<<16|d[i+2]<<8|d[i+3])>>>0;take(d.subarray(i+4,i+4+n));i+=4+n}
     tell();
   };
   ws.onclose=()=>{

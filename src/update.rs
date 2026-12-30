@@ -1,6 +1,6 @@
 //! Atualização pelo GitHub: vê se saiu versão nova, baixa, confere e troca o próprio .exe.
 use crate::guard::{self, Hold};
-use crate::tunnel::agent_builder;
+use crate::net::agent_builder;
 use crate::{lang::Msg, msg};
 use std::io::Read;
 use std::path::{Path, PathBuf};

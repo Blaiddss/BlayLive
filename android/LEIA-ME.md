@@ -13,17 +13,8 @@ O script espera as ferramentas na pasta `ferramentas-android`, na raiz do projet
 | `jdk` | JDK 21 |
 | `sdk` | Android SDK, com `platforms\android-36` e `build-tools\36.1.0` |
 | `sdk\ndk` | Android NDK r28c |
-| `saida\arm64-v8a\libcloudflared.so` | cloudflared 2026.12.2 para Android |
 
-O cloudflared não tem versão pronta para Android. Compile o [código oficial](https://github.com/cloudflare/cloudflared/releases/tag/2026.12.2) com Go 1.27.5:
-
-```powershell
-$env:GOOS = 'android'; $env:GOARCH = 'arm64'; $env:CGO_ENABLED = '1'; $env:GOFLAGS = '-trimpath'
-$env:CC = 'CAMINHO_DO_NDK\toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe --target=aarch64-linux-android29'
-go build -ldflags '-s -w -checklinkname=0 -X main.Version=2026.12.2 -extldflags=-Wl,-z,max-page-size=16384' -o libcloudflared.so ./cmd/cloudflared
-```
-
-Depois:
+Com elas no lugar:
 
 ```powershell
 rustup target add aarch64-linux-android

@@ -4,5 +4,3 @@ target/
 /BlayLive.apk.idsig
 # SDK, celular virtual e a chave que assina o APK: nunca vão para o repositório
 /ferramentas-android/
-# 56 MB, baixado do site oficial (veja "Compilar" no README)
-/assets/cloudflared.exe

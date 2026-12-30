@@ -4,8 +4,9 @@ use crate::encoder::{Encoder, Packet, VideoConfig, AAC_CONFIG};
 use crate::gfx::{Gpu, Scaler};
 use crate::guard::{self, Hold};
 use crate::server::{self, Hub};
-use crate::tunnel::{self, Tunnel};
 use crate::lang::Msg;
+use crate::net;
+use crate::relay::{self, Event};
 use crate::tape::{Format, Tape};
 use crate::{audio, mp4, msg};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -64,10 +65,8 @@ impl Source {
 pub struct Status {
     pub step: Msg,
     pub link: Option<String>,
-    /// O endereço completo, sem o encurtador: é por ele que o Discord busca a prévia.
-    pub direct: Option<String>,
-    /// O link já pode ser enviado, mas quem abrir ainda espera o endereço existir na internet.
-    pub opening: bool,
+    /// A conexão com os servidores do link caiu; ela volta sozinha, no mesmo link.
+    pub down: bool,
     pub error: Option<Msg>,
     pub notice: Option<(Instant, Msg)>,
     pub fps: f32,
@@ -129,7 +128,7 @@ impl Shared {
 
 /// Começa uma transmissão nova, sempre com um código novo.
 pub fn start(wanted: Wanted, public: bool) -> Result<Arc<Shared>, Msg> {
-    let hub = Arc::new(Hub::new(tunnel::new_code(), mp4::audio_init(&AAC_CONFIG)));
+    let hub = Arc::new(Hub::new(net::new_code(), mp4::audio_init(&AAC_CONFIG)));
     let port = server::start(hub.clone()).map_err(|e| msg!("Não consegui abrir o servidor: {e}", "Could not start the server: {e}"))?;
     let sh = run(hub, wanted, None, port);
     if public {
@@ -172,161 +171,33 @@ fn run(hub: Hub2, wanted: Wanted, tape: Option<Arc<Tape>>, port: u16) -> Arc<Sha
     sh
 }
 
-/// O túnel abre junto com o programa e fica até fechar: assim a espera pelo endereço corre
-/// enquanto o usuário escolhe o que transmitir. Parado, ele não usa processador.
-static TUNNEL: Mutex<Option<Tunnel>> = Mutex::new(None);
-
-/// De quanto em quanto tempo pergunta se o endereço novo já existe, e até quando.
-const ASK: Duration = Duration::from_secs(2);
-const PATIENCE: Duration = Duration::from_secs(40 * 60);
-
-/// Garante um túnel aberto. O endereço dele pode ainda não existir na internet.
-fn open_tunnel(slot: &mut Option<Tunnel>, port: u16, step: &dyn Fn(Msg)) -> Result<(), Msg> {
-    if let Some(t) = slot.as_mut().filter(|t| t.ready) {
-        // Já funcionou antes: confere se continua de pé (o PC pode ter dormido).
-        step(msg!("Testando o link", "Testing the link"));
-        let since = Instant::now();
-        while t.alive() {
-            if t.check().is_ok() {
-                return Ok(());
-            }
-            if since.elapsed() > Duration::from_secs(30) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(800));
-        }
-        *slot = None;
-    }
-    if slot.as_mut().is_none_or(|t| !t.alive()) {
-        step(msg!("Criando o link", "Creating the link"));
-        *slot = None;
-        *slot = Some(Tunnel::open(port)?);
-    }
-    Ok(())
-}
-
-/// Chamado quando o programa abre, mesmo escondido na setinha: prepara o link e o mantém pronto.
-/// Com o PC dormindo ou sem internet por uns 10 minutos, a Cloudflare apaga o endereço; aqui ele é
-/// trocado antes de alguém precisar.
+/// Chamado quando o programa abre.
 pub fn prepare() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        guard::spawn("túnel", || {
-            let Ok(port) = server::port() else { return };
-            let (mut since, mut bad, mut failed) = (Instant::now(), 0, 0);
-            loop {
-                // Solta o túnel entre uma conferida e outra: transmitir não espera por isto. Com uma
-                // transmissão no ar, quem cuida dele é ela, e aqui só espera.
-                let rest = {
-                    let mut slot = TUNNEL.hold();
-                    if slot.as_mut().is_some_and(|t| !t.alive()) {
-                        *slot = None;
-                    }
-                    match slot.as_mut() {
-                        Some(t) => {
-                            if t.check().is_ok() {
-                                bad = 0;
-                                Duration::from_secs(120)
-                            } else if t.ready {
-                                bad += 1;
-                                if bad >= 4 {
-                                    (*slot, bad) = (None, 0);
-                                }
-                                Duration::from_secs(15)
-                            } else {
-                                if since.elapsed() > PATIENCE {
-                                    t.forget();
-                                    *slot = None;
-                                }
-                                ASK
-                            }
-                        }
-                        None => {
-                            since = Instant::now();
-                            if open_tunnel(&mut slot, port, &|_| {}).is_ok() {
-                                failed = 0;
-                                ASK
-                            } else {
-                                failed = (failed + 1).min(5);
-                                Duration::from_secs(20 << failed)
-                            }
-                        }
-                    }
-                };
-                std::thread::sleep(rest);
-            }
-        });
+        guard::spawn("limpeza", net::clean);
     });
 }
-/// Mostra o link curto assim que ele existe. Se o endereço do túnel ainda não estiver na internet,
-/// quem abrir o link espera em uma página que entra sozinha (`servidor/worker.js`).
+
+/// Põe a transmissão no link e a mantém lá. O link aparece assim que o servidor responde, e já abre.
 fn link(sh: &Shared) {
-    let step = |t: Msg| sh.status.hold().step = t;
-    let stopped = || sh.stop.load(Relaxed);
-    step(msg!("Criando o link", "Creating the link"));
-    let mut slot = TUNNEL.hold();
-    let mut tries = 0;
-    while let Err(last) = open_tunnel(&mut slot, sh.port, &step) {
-        tries += 1;
-        if stopped() {
-            return;
-        }
-        if tries == 3 {
-            sh.status.hold().error = Some(msg!("Não consegui criar o link: {last}", "Could not create the link: {last}"));
-            return;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    if stopped() {
-        return;
-    }
-    let tunnel = slot.as_mut().unwrap();
-    let long = format!("{}/{}", tunnel.url, sh.hub.code);
-    let short = tunnel::shorten(&long, &sh.hub.code).unwrap_or_else(|_| {
-        sh.notice(msg!(
-            "O encurtador não respondeu, então desta vez o link é o completo.",
-            "The link shortener did not answer, so this time you get the full link."
-        ));
-        None
-    });
-    let since = Instant::now();
-    let mut asked: Option<Instant> = None;
-    let mut open = tunnel.ready;
-    {
+    sh.status.hold().step = msg!("Criando o link", "Creating the link");
+    relay::run(&sh.hub, &net::new_key(), net::connect, |e| {
         let mut st = sh.status.hold();
-        st.step = msg!("Liberando o link, pode levar minutos", "Activating the link, it can take minutes");
-        // O completo só serve depois que o endereço existe: antes disso, daria erro para quem abre.
-        st.link = short.clone().or_else(|| open.then(|| long.clone()));
-        st.direct = open.then(|| long.clone());
-        st.opening = !open;
-    }
-    while !stopped() {
-        if !tunnel.alive() {
-            let mut st = sh.status.hold();
-            st.opening = false;
-            st.error = Some(msg!("O link caiu. Pare e comece de novo para gerar outro.", "The link went down. Stop and start again to get a new one."));
-            return;
-        }
-        if !open && asked.is_none_or(|t| t.elapsed() > ASK) {
-            open = tunnel.check().is_ok();
-            asked = Some(Instant::now());
-            let mut st = sh.status.hold();
-            if open {
-                st.link = Some(short.clone().unwrap_or_else(|| long.clone()));
-                st.direct = Some(long.clone());
-                st.opening = false;
-            } else if since.elapsed() > PATIENCE {
-                (st.link, st.opening) = (None, false);
-                st.error = Some(msg!("O endereço do link não ficou pronto. Pare e comece de novo.", "The link address never got ready. Stop and start again."));
-                drop(st);
-                tunnel.forget();
-                *slot = None;
-                return;
+        match e {
+            Event::Up => {
+                st.link = Some(format!("https://{}/{}", relay::host(), sh.hub.code));
+                st.down = false;
             }
+            Event::Down => {
+                st.down = true;
+                st.step = msg!("Sem resposta, tentando de novo", "No answer, trying again");
+            }
+            Event::Taken => st.error = Some(msg!("Não consegui criar o link. Pare e comece de novo.", "Could not create the link. Stop and start again.")),
         }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}/// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
+    });
+}
+/// Relógio de alta precisão; o `sleep` comum erra demais para 120 quadros por segundo.
 struct Pacer(HANDLE);
 
 impl Pacer {

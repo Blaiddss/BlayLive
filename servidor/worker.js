@@ -1,70 +1,189 @@
-// Encurtador do BlayLive (Cloudflare Workers, plano grátis).
+// O ponto de encontro do BlayLive (Cloudflare Workers, plano grátis).
 //
-//   https://live.blay.workers.dev/29KG9F  ->  leva quem clicar até a transmissão
+//   quem transmite  ->  wss://live.blay.workers.dev/29KG9F/up  ->  quem assiste
 //
-// Cada código mora em um Durable Object próprio: vale no mundo todo assim que é criado
-// (o KV pode levar 1 minuto para enxergar um código novo). Instalação: servidor/LEIA-ME.md
+// O vídeo passa por aqui: não existe endereço novo para criar, então o link abre na hora, e quem
+// transmite envia uma vez só, não importa quantos assistam. Nada é gravado. Cada código mora em
+// um Durable Object próprio, que dorme quando não há ninguém. Instalação: servidor/LEIA-ME.md
 import { DurableObject } from 'cloudflare:workers';
 
-const CODE = /^\/([2-9A-HJKMNP-Z]{6})$/;
-const TARGET = /^https:\/\/[a-z0-9-]{8,80}\.trycloudflare\.com\/([2-9A-HJKMNP-Z]{6})$/;
-const HOURS_24 = 86400000;
+const CODE = '[2-9A-HJKMNP-Z]{6}';
+const PATH = new RegExp('^/(' + CODE + ')(?:/(UP|WS|PREVIA\\.JPG))?$');
+const OLD = new RegExp('^https://[a-z0-9-]{8,80}\\.trycloudflare\\.com/(' + CODE + ')$');
+const DAY = 86400000;
+/** Quanto a transmissão pode ficar sem internet antes de o link acabar. */
+const AWAY = 120000;
+/** Vídeo a caminho de um espectador (1/90000 s). Passou disso, pula para o agora. */
+const MAX_LAG = 90000 * 1.5;
+const HTML = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' };
 
 // Português para navegador em português; inglês para os outros.
-const page = (request, pt, en) => {
+const note = (request, pt, en) => {
   const isPt = /^\s*pt/i.test(request.headers.get('accept-language') ?? '');
   const [title, text] = isPt ? pt : en;
   return new Response(
-  '<!DOCTYPE html><html lang="' + (isPt ? 'pt-BR' : 'en') + '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlayLive</title><style>body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;padding:24px;background:#050505;color:#f4f4f5;font-family:"Segoe UI",system-ui,sans-serif}h1{margin:0 0 10px}p{color:#8b8b92;margin:0}</style><h1>' + title + '</h1><p>' + text + '</p>',
-  { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
-};
-
-// O endereço do túnel pode levar minutos para existir no DNS da Cloudflare. Até lá, quem abre o
-// link vê esta página: mandar direto daria erro, e o aparelho ainda guardaria o "não existe".
-const waiting = (request) => {
-  const isPt = /^\s*pt/i.test(request.headers.get('accept-language') ?? '');
-  const [title, text] = isPt
-    ? ['A transmissão já vai abrir', 'Deixe esta página aberta: ela entra sozinha. Pode levar alguns minutos.']
-    : ['The stream is about to open', 'Keep this page open: it joins by itself. It can take a few minutes.'];
-  return new Response(
-  '<!DOCTYPE html><html lang="' + (isPt ? 'pt-BR' : 'en') + '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlayLive</title><noscript><meta http-equiv="refresh" content="8"></noscript><style>body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;text-align:center;padding:24px;background:#050505;color:#f4f4f5;font-family:"Segoe UI",system-ui,sans-serif}i{width:34px;height:34px;margin-bottom:22px;border-radius:50%;border:3px solid #2c2c31;border-top-color:#f4f4f5;animation:g 1s linear infinite}@keyframes g{to{transform:rotate(1turn)}}h1{margin:0 0 10px}p{color:#a1a1a8;margin:0;max-width:30em}</style><i></i><h1>' + title + '</h1><p>' + text + '</p>'
-  // Pergunta de novo sem recarregar; quando o endereço existe (ou a transmissão acaba), abre.
-  + '<script>setInterval(async()=>{try{const r=await fetch(location.href,{redirect:"manual",cache:"no-store"});if(r.type=="opaqueredirect"||r.status==404)location.reload()}catch{}},5000)</script>',
-  { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  '<!DOCTYPE html><html lang="' + (isPt ? 'pt-BR' : 'en') + '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlayLive</title><style>body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;padding:24px;background:#050505;color:#f4f4f5;font-family:"Segoe UI",system-ui,sans-serif}h1{margin:0 0 10px}p{color:#a1a1a8;margin:0}</style><h1>' + title + '</h1><p>' + text + '</p>',
+  { status: 404, headers: HTML });
 };
 
 export class Link extends DurableObject {
-  read() {
-    return this.ctx.storage.get('url');
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.head = {};   // formato do vídeo e do som, para quem chega no meio
+    this.state = new Map();
+    for (const ws of ctx.getWebSockets('v')) this.state.set(ws, fresh());
   }
 
-  // O endereço do túnel já existe? Todos os que esperam dividem uma consulta a cada 3 segundos.
-  // Na dúvida responde que sim, e o link segue direto como sempre.
-  async exists(url) {
-    if (this.found) return true;
-    if (!this.asked || Date.now() - this.askedAt > 3000) {
-      this.askedAt = Date.now();
-      this.asked = lookup(new URL(url).hostname);
-    }
-    return this.found = await this.asked;
+  // ---------- o que o Worker pergunta
+
+  async info() {
+    if (this.up()) return { live: true };
+    const all = await this.ctx.storage.get(['key', 'url']);
+    return { live: all.has('key'), url: all.get('url') };
   }
 
-  // Devolve falso se o código já é de outra transmissão.
+  photo() { return this.ctx.storage.get('photo'); }
+  alive() { return true; }
+
+  /** Versões antigas (até a 1.9.2) registram aqui o endereço do túnel delas. */
   async save(url) {
-    const current = await this.read();
-    if (current) return current === url;
+    const { live, url: current } = await this.info();
+    if (live || current) return current === url;
     await this.ctx.storage.put('url', url);
-    await this.ctx.storage.setAlarm(Date.now() + HOURS_24);
+    await this.ctx.storage.setAlarm(Date.now() + DAY);
     return true;
   }
 
-  // Um dia depois, o código é apagado sozinho.
+  /** A página do player (objeto PAGINA), publicada junto com o Worker. */
+  page() { return this.ctx.storage.get('page'); }
+  setPage(html) { return this.ctx.storage.put('page', html); }
+
+  // ---------- conexões
+
+  up() { return this.ctx.getWebSockets('up').find(w => w.readyState === 1); }
+  viewers() { return this.ctx.getWebSockets('v').filter(w => w.readyState === 1); }
+
+  async fetch(request) {
+    const [client, server] = Object.values(new WebSocketPair());
+    if (request.headers.get('x-blay-key')) {
+      // Só quem criou o código volta para ele; outro aparelho recebe "em uso" e sorteia outro.
+      const key = request.headers.get('x-blay-key');
+      const all = await this.ctx.storage.get(['key', 'url']);
+      if (all.has('url') || all.has('key') && all.get('key') !== key) return new Response('em uso', { status: 409 });
+      if (!all.has('key')) await this.ctx.storage.put('key', key);
+      await this.ctx.storage.setAlarm(Date.now() + DAY);
+      for (const old of this.ctx.getWebSockets('up')) try { old.close(1012, 'outra conexao'); } catch {}
+      this.head = {};
+      this.ctx.acceptWebSocket(server, ['up']);
+      this.count(server);
+    } else {
+      if (!this.up()) return new Response(null, { status: 503 });
+      this.ctx.acceptWebSocket(server, ['v']);
+      this.state.set(server, fresh());
+      for (const part of [this.head.cfg, this.head[1], this.head[2]]) if (part) server.send(part);
+      this.count();
+      this.ask(this.head.cfg ? 'k' : 'h');
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  tell(text) { try { this.up()?.send(text); } catch {} }
+
+  /** "k" = manda um quadro completo; "h" = manda também o formato. No máximo dois por segundo. */
+  ask(what) {
+    const now = Date.now();
+    if (what === this.asked && now - this.askedAt < 500) return;
+    this.asked = what;
+    this.askedAt = now;
+    this.tell(what);
+  }
+
+  count(up = this.up()) {
+    const all = this.viewers(), text = '{"t":"n","n":' + all.length + '}';
+    try { up?.send('n' + all.length); } catch {}
+    for (const ws of all) try { ws.send(text); } catch {}
+  }
+
+  webSocketMessage(ws, m) {
+    if (this.ctx.getTags(ws)[0] === 'up') return this.fromStreamer(ws, m);
+    const s = this.state.get(ws);
+    if (!s || typeof m !== 'string') return;
+    if (m[0] === 'a') s.acked = +m.slice(1) || 0;
+    else if (m === 'k') this.ask('k');
+  }
+
+  async fromStreamer(up, m) {
+    if (typeof m === 'string') {
+      if (m === '{"t":"end"}') {
+        for (const ws of this.viewers()) try { ws.send(m); ws.close(1000); } catch {}
+        this.ended = true;
+        await this.ctx.storage.deleteAll();
+        await this.ctx.storage.deleteAlarm();
+        up.close(1000);
+        return;
+      }
+      // Formato novo: todos recomeçam de um quadro completo.
+      this.head = { cfg: m, 2: this.head[2] };
+      for (const s of this.state.values()) { s.wait = true; s.asked = true; s.sent = s.acked = 0; }
+      return this.all(m);
+    }
+    const d = new DataView(m), kind = d.getUint8(0);
+    if (kind === 1 || kind === 2) { this.head[kind] = m; return this.all(m); }
+    if (kind === 9) return m.byteLength > 1 ? this.ctx.storage.put('photo', m.slice(1)) : this.ctx.storage.delete('photo');
+    if (kind !== 5) return;
+
+    // Pacote: 5, sinais (1 = começa em um quadro completo, 2 = tem vídeo), instante do último quadro.
+    const flags = d.getUint8(1), key = flags & 1, time = Number(d.getBigUint64(2));
+    if (flags & 2) up.send('a' + time);
+    if (!this.head.cfg) return this.ask('h');
+    for (const [ws, s] of this.state) {
+      if (ws.readyState !== 1) { this.state.delete(ws); continue; }
+      if (!s.wait && s.sent - s.acked > MAX_LAG) { s.wait = true; s.asked = false; this.tell('d'); }
+      if (s.wait) {
+        if (s.sent > s.acked) continue;   // espera chegar o que estava a caminho
+        if (!key) { if (!s.asked) { s.asked = true; this.ask('k'); } continue; }
+        s.wait = s.asked = false;
+        s.acked ||= time;   // quem nunca confirmar nada também conta como atrasado
+      }
+      if (flags & 2) s.sent = time;
+      try { ws.send(m); } catch { this.state.delete(ws); }
+    }
+  }
+
+  all(m) { for (const ws of this.viewers()) try { ws.send(m); } catch {} }
+
+  webSocketClose(ws) { return this.left(ws); }
+  webSocketError(ws) { return this.left(ws); }
+
+  async left(ws) {
+    try { ws.close(); } catch {}
+    if (this.ctx.getTags(ws)[0] === 'v') { this.state.delete(ws); return this.count(); }
+    if (this.ended || this.up()) return;
+    // Quem transmite perdeu a internet: os espectadores tentam de novo, e o código espera um pouco.
+    for (const v of this.viewers()) try { v.close(1012); } catch {}
+    this.state.clear();
+    await this.ctx.storage.setAlarm(Date.now() + AWAY);
+  }
+
   async alarm() {
+    if (this.up()) return this.ctx.storage.setAlarm(Date.now() + DAY);
     await this.ctx.storage.deleteAll();
   }
 }
 
-async function lookup(host) {
+const fresh = () => ({ wait: true, asked: true, sent: 0, acked: 0 });
+
+let player, playerAt = 0;
+async function playerPage(env) {
+  if (!player || Date.now() - playerAt > 300000) {
+    player = await env.LINK.get(env.LINK.idFromName('PAGINA')).page() ?? player;
+    playerAt = Date.now();
+  }
+  return player;
+}
+
+/** O endereço de uma versão antiga já existe? Na dúvida, sim. */
+async function exists(host) {
   try {
     const r = await fetch('https://cloudflare-dns.com/dns-query?type=A&name=' + host, { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(4000) });
     const { Status, Answer } = await r.json();
@@ -77,21 +196,39 @@ async function lookup(host) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname.toUpperCase().replace(/\/+$/, '');
-    const code = path.match(CODE)?.[1];
-    if (!code) return page(request, ['BlayLive', 'Abra o link completo que você recebeu.'], ['BlayLive', 'Open the full link you received.']);
+    const { method } = request;
+    // O programa pergunta aqui se os servidores estão disponíveis; passa pelo mesmo caminho do vídeo.
+    if (path === '/ESTADO') return new Response(await env.LINK.get(env.LINK.idFromName('ESTADO')).alive() ? 'blaylive' : '', { headers: { 'cache-control': 'no-store' } });
+    // Só existe durante a publicação de um player novo: fora dela, PUBLICAR não está configurado.
+    if (path === '/PAGINA' && method === 'PUT' && env.PUBLICAR && request.headers.get('x-blay-publish') === env.PUBLICAR) {
+      await env.LINK.get(env.LINK.idFromName('PAGINA')).setPage(await request.text());
+      return new Response('ok');
+    }
+    const [, code, part] = path.match(PATH) ?? [];
+    if (!code) return note(request, ['BlayLive', 'Abra o link completo que você recebeu.'], ['BlayLive', 'Open the full link you received.']);
     const link = env.LINK.get(env.LINK.idFromName(code));
 
-    if (request.method === 'PUT') {
+    if (part === 'UP' || part === 'WS') {
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 426 });
+      if ((part === 'UP') !== /^[0-9a-f]{32}$/.test(request.headers.get('x-blay-key') ?? '')) return new Response(null, { status: 400 });
+      return link.fetch(request);
+    }
+    if (method === 'PUT' && !part) {
       const url = (await request.text()).trim();
       // Só aceita transmissões do BlayLive: não serve para encurtar qualquer site.
-      if (url.match(TARGET)?.[1] !== code) return new Response('endereço inválido', { status: 400 });
+      if (url.match(OLD)?.[1] !== code) return new Response('endereço inválido', { status: 400 });
       return await link.save(url) ? new Response('ok') : new Response('código em uso', { status: 409 });
     }
-    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
+    if (method !== 'GET' && method !== 'HEAD') return new Response(null, { status: 405 });
+    if (part) {
+      const photo = await link.photo();
+      return photo ? new Response(photo, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } }) : new Response(null, { status: 404 });
+    }
 
-    const url = await link.read();
-    if (!url) return page(request, ['Nada no ar por aqui', 'Este link não existe ou a transmissão já acabou.'], ['Nothing live here', 'This link does not exist or the stream has ended.']);
-    if (!await link.exists(url)) return waiting(request);
-    return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'no-store' } });
+    const { live, url } = await link.info();
+    if (live) return new Response(await playerPage(env), { headers: HTML });
+    if (!url) return note(request, ['Nada no ar por aqui', 'Este link não existe ou a transmissão já acabou.'], ['Nothing live here', 'This link does not exist or the stream has ended.']);
+    if (await exists(new URL(url).hostname)) return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'no-store' } });
+    return note(request, ['O BlayLive de quem transmite está desatualizado', 'Peça para atualizar o programa e mandar um link novo.'], ['The streamer is using an old BlayLive', 'Ask them to update the app and send a new link.']);
   },
 };

@@ -15,6 +15,27 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [2, 0, 0],
+        news: &[
+            (
+                "O link abre na hora. Acabou a espera: quem clica já vê a tela.",
+                "The link opens right away. No more waiting: whoever clicks sees the screen.",
+            ),
+            (
+                "Transmitir ficou mais leve: o seu upload é o mesmo com 1 ou com 10 pessoas assistindo.",
+                "Streaming got lighter: your upload is the same with 1 or 10 people watching.",
+            ),
+            (
+                "Na transmissão, um aviso mostra se os servidores estão disponíveis.",
+                "In the stream area, a badge shows whether the servers are available.",
+            ),
+            (
+                "Mostrar a transmissão no perfil do Discord agora vem ligado. Quem vê o seu perfil pode ver a prévia e assistir. Para desligar, vá em Configurações.",
+                "Showing the stream on your Discord profile is now on by default. Whoever sees your profile can see the preview and watch. To turn it off, go to Settings.",
+            ),
+        ],
+    },
+    Release {
         version: [1, 9, 2],
         news: &[(
             "O BlayLive na setinha já vai preparando o link antes de você transmitir. Em Configurações, ligue Iniciar com o computador e Continuar aberto ao fechar.",

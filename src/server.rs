@@ -20,18 +20,33 @@ const MAX_CONNECTIONS: usize = 256;
 /// Quanto vídeo pode estar a caminho de um espectador (em 1/90000 s). Passou disso, a internet
 /// dele não acompanha: pula para o agora em vez de assistir cada vez mais atrasado.
 const MAX_LAG: u64 = 90_000 * 6 / 10;
+/// Até o servidor do link, que pode ficar em outro país.
+const MAX_LAG_RELAY: u64 = 90_000;
 /// O mesmo limite, contado em mensagens ainda na fila deste PC.
 const MAX_QUEUE: usize = 45;
 
 /// O que a conexão conta de volta para quem envia.
-struct Feedback {
+pub struct Feedback {
     queued: AtomicUsize,
     /// Instante do último quadro que chegou ao espectador (`u64::MAX` = ainda não disse).
     acked: AtomicU64,
     gone: AtomicBool,
 }
 
+impl Feedback {
+    /// Um quadro ou som saiu da fila.
+    pub fn left(&self) {
+        self.queued.fetch_sub(1, Relaxed);
+    }
+
+    pub fn arrived(&self, time: u64) {
+        self.acked.store(time.min(u64::MAX - 1), Relaxed);
+    }
+}
+
 struct Client {
+    /// O servidor do link (`relay.rs`), e não uma pessoa.
+    relay: bool,
     tx: SyncSender<Message>,
     back: Arc<Feedback>,
     /// Já recebeu o primeiro quadro completo.
@@ -69,6 +84,8 @@ pub struct Hub {
     pub code: String,
     state: Mutex<State>,
     viewers: AtomicUsize,
+    /// Quem assiste pelo link.
+    remote: AtomicUsize,
     closed: AtomicBool,
     pub need_key: AtomicBool,
     /// Vezes que alguém não conseguiu acompanhar o vídeo (internet lenta).
@@ -76,6 +93,7 @@ pub struct Hub {
     pub bytes: AtomicUsize,
     /// Prévia (JPEG) para o perfil do Discord; vazia com a opção desligada.
     pub photo: Mutex<Option<Vec<u8>>>,
+    pub photo_new: AtomicBool,
 }
 
 fn tagged(tag: u8, data: Vec<u8>) -> Message {
@@ -94,16 +112,26 @@ impl Hub {
                 ..Default::default()
             }),
             viewers: AtomicUsize::new(0),
+            remote: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
             need_key: AtomicBool::new(false),
             drops: AtomicU32::new(0),
             bytes: AtomicUsize::new(0),
             photo: Mutex::new(None),
+            photo_new: AtomicBool::new(false),
         }
     }
 
     pub fn viewers(&self) -> usize {
-        self.viewers.load(Relaxed)
+        self.viewers.load(Relaxed) + self.remote.load(Relaxed)
+    }
+
+    pub fn set_remote(&self, n: usize) {
+        self.remote.store(n, Relaxed);
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed.load(Relaxed)
     }
 
     /// Novo formato de vídeo (início ou mudança de qualidade).
@@ -146,7 +174,7 @@ impl Hub {
                 None if !c.started || full => return true,
                 None => {}
                 Some((key, time)) => {
-                    if !c.waiting && (full || c.lag() > MAX_LAG) {
+                    if !c.waiting && (full || c.lag() > if c.relay { MAX_LAG_RELAY } else { MAX_LAG }) {
                         c.waiting = true;
                         c.asked = false;
                         self.drops.fetch_add(1, Relaxed);
@@ -191,9 +219,10 @@ impl Hub {
     }
 
     fn recount(&self, st: &State) {
-        self.viewers.store(st.clients.len(), Relaxed);
-        let m = Message::text(format!(r#"{{"t":"n","n":{}}}"#, st.clients.len()));
-        for c in &st.clients {
+        let people = st.clients.iter().filter(|c| !c.relay).count();
+        self.viewers.store(people, Relaxed);
+        let m = Message::text(format!(r#"{{"t":"n","n":{people}}}"#));
+        for c in st.clients.iter().filter(|c| !c.relay) {
             let _ = c.tx.try_send(m.clone());
         }
     }
@@ -207,9 +236,20 @@ impl Hub {
         }
         st.clients.clear();
         self.viewers.store(0, Relaxed);
+        self.set_remote(0);
     }
 
     fn join(&self) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
+        self.enter(false)
+    }
+
+    /// A fila do servidor do link: substitui a anterior.
+    pub fn relay(&self) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
+        self.state.hold().clients.retain(|c| !c.relay);
+        self.enter(true)
+    }
+
+    fn enter(&self, relay: bool) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
         if self.closed.load(Relaxed) {
             return None;
         }
@@ -224,6 +264,7 @@ impl Hub {
             gone: AtomicBool::new(false),
         });
         st.clients.push(Client {
+            relay,
             tx,
             back: back.clone(),
             started: false,
@@ -237,13 +278,13 @@ impl Hub {
     }
 }
 
-/// A transmissão no ar agora. A porta (e o túnel) continuam os mesmos entre uma
+/// A transmissão no ar agora. A porta continua a mesma entre uma
 /// transmissão e outra; o que muda é o código, e o código antigo deixa de funcionar.
 static CURRENT: Mutex<Option<Arc<Hub>>> = Mutex::new(None);
 static PORT: Mutex<Option<u16>> = Mutex::new(None);
 
 /// Coloca a transmissão no ar em uma porta só deste PC (127.0.0.1); quem é de fora
-/// entra pelo túnel.
+/// entra pelo link (`relay.rs`).
 pub fn start(hub: Arc<Hub>) -> std::io::Result<u16> {
     let p = port()?;
     *CURRENT.hold() = Some(hub);
@@ -296,7 +337,7 @@ fn serve(hub: Option<&Hub>, mut s: TcpStream) -> std::io::Result<()> {
     let mut first = lines.next().unwrap_or("").split(' ');
     let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or("/"));
     let path = path.split('?').next().unwrap_or("/").trim_matches('/');
-    // Resposta fixa, para conferir se o túnel já funciona pela internet.
+    // Resposta fixa, para conferir se o servidor já funciona.
     if path == "ping" {
         return reply(&mut s, method, "200 OK", "text/plain", "blaylive");
     }
@@ -376,7 +417,7 @@ fn listen(hub: &Hub, back: &Feedback, s: TcpStream) {
         match ws.read() {
             Ok(Message::Text(t)) => {
                 if let Some(n) = t.strip_prefix('a').and_then(|n| n.parse::<u64>().ok()) {
-                    back.acked.store(n.min(u64::MAX - 1), Relaxed);
+                    back.arrived(n);
                 } else if t.as_str() == "k" && last_key.elapsed() > Duration::from_secs(1) {
                     last_key = Instant::now();
                     hub.need_key.store(true, Relaxed);

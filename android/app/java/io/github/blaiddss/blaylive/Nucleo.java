@@ -12,6 +12,9 @@ final class Nucleo {
     static native void anotar(String falha);
     static native int porta();
     static native int abrir(String codigo);
+    /** Põe a transmissão aberta no link. Estado: 0 = conectando, 1 = no ar, 2 = tentando de novo, 3 = código em uso. */
+    static native void link(int ponte, String chave);
+    static native int linkEstado();
     static native void fechar();
     static native void formato(int saida, int w, int h, int fps);
     static native void cabecalho(int saida, ByteBuffer b, int em, int tam);
