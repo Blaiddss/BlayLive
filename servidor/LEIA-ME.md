@@ -21,7 +21,7 @@ Mudou o `web/player.html` ou o formato em `src/relay.rs`? Repita os passos: o pl
 
 ## Limites do plano grátis (dezembro de 2026)
 
-Somando todos os usuários, por dia: 100 mil pedidos aos Durable Objects, em que cada 20 mensagens recebidas contam como 1. Uma transmissão com alguém assistindo gasta uns 3.500 por hora, mais uns 360 por hora para cada espectador. Sem ninguém assistindo, quase nada. Passou do limite, os links param até as 21h de Brasília. Confira os valores atuais no site da Cloudflare.
+Somando todos os usuários, por dia: 100 mil pedidos aos Durable Objects, em que cada 20 mensagens recebidas contam como 1. Uma transmissão com alguém assistindo gasta uns 3.500 por hora, mais uns 360 por hora para cada espectador. Sem ninguém assistindo, quase nada. A documentação não deixa claro se esse "20 por 1" também vale para o bloqueio do plano grátis; se não valer, o limite é bem menor (perto de 1 hora e meia por dia). Passou do limite, os links param até as 21h de Brasília. Confira os valores atuais no site da Cloudflare.
 
 ## Mudar para um domínio próprio
 

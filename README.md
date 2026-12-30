@@ -169,7 +169,7 @@ Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 
 ## Limites conhecidos
 
-- O servidor usa o plano grátis da Cloudflare, dividido entre todos que usam o BlayLive: umas 20 horas de transmissão com alguém assistindo por dia, somando todo mundo (menos quando há muitos espectadores). Se acabar, o programa mostra **Servidores indisponíveis**, e tudo volta às 21h de Brasília.
+- O servidor usa o plano grátis da Cloudflare, dividido entre todos que usam o BlayLive. Pelas regras publicadas, a conta dá umas 20 horas de transmissão com alguém assistindo por dia, somando todo mundo (menos quando há muitos espectadores), mas esse limite ainda não foi testado na prática. Se acabar, o programa mostra **Servidores indisponíveis**, e tudo volta às 21h de Brasília.
 - Quem transmite envia o vídeo uma vez só: 1080p60 usa uns 8 Mbps de upload, não importa quantas pessoas assistam.
 - O atraso nunca é zero: a imagem precisa ser comprimida e viajar pela internet até quem assiste. Quanto mais longe e pior a conexão, maior ele fica.
 - Com o Discord aberto **dentro do navegador**, a chamada dele vai na transmissão junto com o som do navegador.

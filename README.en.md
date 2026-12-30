@@ -167,7 +167,7 @@ To build the APK, see [`android/LEIA-ME.md`](android/LEIA-ME.md) (in Portuguese)
 
 ## Known limits
 
-- The server uses Cloudflare's free plan, shared by everyone who uses BlayLive: about 20 hours of streaming with someone watching per day, all users combined (less with many viewers). If it runs out, the app shows **Servers unavailable**, and everything is back at 00:00 UTC.
+- The server uses Cloudflare's free plan, shared by everyone who uses BlayLive. By the published rules, it adds up to about 20 hours of streaming with someone watching per day, all users combined (less with many viewers), but this limit has not been tested in practice yet. If it runs out, the app shows **Servers unavailable**, and everything is back at 00:00 UTC.
 - The streamer sends the video only once: 1080p60 uses about 8 Mbps of upload, no matter how many people watch.
 - The delay is never zero: the picture has to be compressed and travel over the internet. The farther away and the worse the connection, the longer it gets.
 - With Discord open **inside the browser**, its call goes into the stream along with the browser's sound.
