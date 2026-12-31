@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 11 MB<br><a href="../../releases/download/android-v2.0.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 1 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 11 MB<br><a href="../../releases/download/android-v3.0.0/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 1.5 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela-en.png)
 
@@ -170,7 +170,6 @@ To build the APK, see [`android/LEIA-ME.md`](android/LEIA-ME.md) (in Portuguese)
 - Video goes through Cloudflare's MoQ, which is in beta: today it is free with no published video limit, but that may change. If it stops, everything goes back to the old route by itself, with about 2 seconds of delay and a daily limit shared by everyone who uses BlayLive.
 - Viewers on an old browser or on a network that blocks MoQ (some company networks, and iPhone before iOS 26.4) use the old route, with about 2 seconds of delay.
 - The streamer sends the video only once: 1080p60 uses about 8 Mbps of upload, no matter how many people watch.
-- The Android app still uses the old route, with about 2 seconds of delay.
 - The player's margin starts at just over half a second and shrinks if all goes well. When someone's internet fails, it grows, up to about 4 seconds, and then shrinks by itself. The first hiccups may still cause a short pause.
 - If the streamer's internet cannot keep up with the chosen quality, the video gets lighter by itself (less sharp or fewer frames per second) and improves again when possible. An internet connection that stops for several seconds still causes a pause.
 - With Discord open **inside the browser**, its call goes into the stream along with the browser's sound.

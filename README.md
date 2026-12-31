@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 11 MB<br><a href="../../releases/download/android-v2.0.1/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 1 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 11 MB<br><a href="../../releases/download/android-v3.0.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 1,5 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -172,7 +172,6 @@ Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 - O vídeo vai pelo MoQ da Cloudflare, que está em fase de testes: hoje é grátis e sem limite de vídeo publicado, mas isso pode mudar. Se ele parar, tudo volta sozinho para o caminho antigo, com uns 2 segundos de atraso e um limite por dia dividido entre todos que usam o BlayLive.
 - Quem assiste por um navegador antigo ou por uma rede que bloqueia o MoQ (algumas de empresa, e iPhone antes do iOS 26.4) usa o caminho antigo, com uns 2 segundos de atraso.
 - Quem transmite envia o vídeo uma vez só: 1080p60 usa uns 8 Mbps de upload, não importa quantas pessoas assistam.
-- O aplicativo de Android ainda usa o caminho antigo, com uns 2 segundos de atraso.
 - A folga do player começa em pouco mais de meio segundo e diminui se tudo vai bem. Quando a internet de alguém falha, ela cresce, até uns 4 segundos, e depois diminui sozinha. As primeiras falhas ainda podem causar uma pausa curta.
 - Se a internet de quem transmite não aguentar a qualidade escolhida, o vídeo fica mais leve sozinho (menos nitidez ou menos quadros por segundo) e melhora de novo quando der. Uma internet que para por vários segundos ainda causa uma pausa.
 - Com o Discord aberto **dentro do navegador**, a chamada dele vai na transmissão junto com o som do navegador.
