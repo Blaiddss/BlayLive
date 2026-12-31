@@ -3,6 +3,8 @@
 mod guard;
 #[path = "../../../src/h264.rs"]
 mod h264;
+#[path = "../../../src/moq.rs"]
+mod moq;
 #[path = "../../../src/mp4.rs"]
 #[allow(dead_code)]
 mod mp4;

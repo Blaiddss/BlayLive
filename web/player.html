@@ -163,11 +163,18 @@ const mixer={
 // ---------- Relógio: diz que instante da transmissão deve estar tocando agora.
 // Imagem e som seguem o mesmo relógio, um pouco atrás do que chega. Essa folga cobre as falhas da
 // internet: cresce quando ela piora e volta a diminuir devagar, mudando a velocidade em 1 ou 2%.
-const BASE=1.5,MOST=4;
+const MOST=4;let via=false;
+// Pelo MoQ quase não há atraso no caminho: a folga começa média e diminui em um ou dois minutos se
+// tudo vai bem. Uma falha da internet a aumenta na hora. Fica lembrada para a próxima vez que abrir.
+const LOW=.3;
+const spare={x:Math.max(LOW,Math.min(1.5,+store.get('folga',.6)||.6)),at:0,
+  need(late){const x=Math.min(MOST,late>.3?late*1.4+.15:late+.12);if(x>this.x){this.x=x;this.at=secs()+40;store.set('folga',x.toFixed(2))}},
+  calm(){if(secs()-this.at>20){this.at=secs();if(this.x>LOW){this.x=Math.max(LOW,this.x*.86);store.set('folga',this.x.toFixed(2))}}}};
 const secs=()=>performance.now()/1000;
 const clock={
   on:false,at:0,pos:0,rate:1,edge:null,holes:[],late:[],stalls:0,since:0,last:-99,fill:0,
-  restart(){this.on=false;this.edge=null;this.holes=[];this.late=[];this.rate=1;this.fill=0;this.since=secs()},
+  began:null,
+  restart(){this.began=null;this.on=false;this.edge=null;this.holes=[];this.late=[];this.rate=1;this.fill=0;this.since=secs()},
   time(n=secs()){return this.on?this.pos+(n-this.at)*this.rate:this.pos},
   set(pos,rate,on){this.at=secs();this.pos=pos;this.rate=rate;this.on=on;direct.follow()},
   // Chegou algo do instante t (segundos).
@@ -176,12 +183,38 @@ const clock={
     if(this.edge!==null&&(t<this.edge-5||t>this.edge+60)){direct.clear();this.restart()} // outro relógio: recomeça
     if(this.edge===null){this.edge=this.pos=t;this.since=n}
     else if(t>this.edge+.4)this.holes.push([this.edge,t]); // pedaço que nunca vai chegar
-    this.edge=Math.max(this.edge,t);
+    this.edge=Math.max(this.edge,t);if(this.began===null)this.began=n;
     const l=n-t,b=this.late.at(-1);
-    if(b&&n-b.n<2){b.max=Math.max(b.max,l);b.min=Math.min(b.min,l)}else this.late.push({n,max:l,min:l});
+    // O começo vem todo de uma vez, então não conta.
+    if(via&&this.on&&n-this.began>3){spare.need(l-this.min());spare.calm()}
+    if(b&&n-b.n<2){b.max=Math.max(b.max,l);b.min=Math.min(b.min,l)}
+    else this.late.push({n,max:l,min:l});
+    if(via)this.pace(n,l);
     while(this.late.length>1&&n-this.late[0].n>120)this.late.shift()},
   // Quanto tocar atrás de quem transmite: o pior atraso visto há pouco e uma sobra.
-  goal(){let max=-1/0,min=1/0;for(const b of this.late){max=Math.max(max,b.max);min=Math.min(min,b.min)}return Math.min(min+MOST,Math.max(min+BASE,max+.15))},
+  // Quase um segundo sem nada chegar em dia: a internet daqui não acompanha. Conta quanto dela passa,
+  // para o vídeo ficar mais leve antes de a folga acabar.
+  win:null,
+  pace(n,l){
+    const w=this.win;
+    if(!w||n-w.n>3)this.win={n,edge:this.edge,min:l};
+    else if(n-w.n<.8)w.min=Math.min(w.min,l);
+    else{
+      const speed=(this.edge-w.edge)/(n-w.n);
+      if(w.min-this.min()>.3&&speed<1)send('s'+Math.round(speed*100));
+      this.win={n,edge:this.edge,min:l}}},
+  // O som chega em dia e a imagem não (aparelho lento para transmitir): o relógio não acaba nunca, e
+  // a imagem ficaria picotando até a folga crescer. Espera uma vez só, o que falta para ela.
+  slow:0,gap:0,
+  image(t){
+    const n=secs(),d=this.time(n)-t;
+    if(!this.on||d<.1){this.slow=n;this.gap=0;return}
+    this.gap=Math.max(this.gap,d);
+    if(n-this.slow<1.5)return;
+    this.fill=this.edge-this.time(n)+Math.min(this.gap+.3,2.3);
+    this.slow=this.last=this.since=n;this.gap=0;this.set(this.time(n),1,false)},
+  min(){let min=1/0;for(const b of this.late)min=Math.min(min,b.min);return min},
+  goal(){const min=this.min();if(via)return min+spare.x;let max=-1/0;for(const b of this.late)max=Math.max(max,b.max);return Math.min(min+MOST,Math.max(min+1.5,max+.15))},
   tick(){
     if(this.edge===null)return;
     const n=secs();let t=this.time(n);
@@ -194,15 +227,17 @@ const clock={
     if(left<.04){ // acabou o que havia: espera em vez de picotar
       this.fill=n-this.last<30?Math.min(this.fill*1.6,1.5):.3;this.last=this.since=n;this.stalls++;this.set(t,1,false);return}
     const behind=n-t-this.goal();
-    if(behind>5){direct.jump(this.edge-1);return}
-    const r=behind>1?1.02:behind>.15?1.01:behind<-.3?.98:behind<-.08?.99:Math.abs(behind)<.03?1:this.rate;
+    // Logo ao abrir chega tudo de uma vez: vai direto para perto do agora.
+    if(via&&behind>.3&&n-this.began<5&&n-this.began>1){this.set(t+behind,1,true);return}
+    if(behind>(via?3:5)){direct.jump(this.edge-1);return}
+    const r=via&&behind>.7?1.03:behind>1?1.02:behind>.15?1.01:behind<-.3?.98:behind<-.08?.99:Math.abs(behind)<.03?1:this.rate;
     if(r!==this.rate)this.set(t,r,true)}
 };
 
 // ---------- Direto: decodifica aqui mesmo e mostra cada quadro na hora dele.
 const direct={
   dec:null,desc:null,cfg:null,need:true,fresh:true,soft:false,busy:false,
-  coming:[],ready:[],sounds:[],first:false,moved:0,ctx:null,node:null,adec:null,shift:null,
+  coming:[],ready:[],sounds:[],seen:-1,heard:-1,first:false,moved:0,ctx:null,node:null,adec:null,shift:null,
   init(b){ // o avcC fica dentro do cabeçalho do MP4
     const i=find(b,'avcC');this.fresh=true;
     this.coming.push({desc:b.slice(i+4,i-4+new DataView(b.buffer,b.byteOffset).getUint32(i-4)),cfg});this.feed()},
@@ -222,15 +257,17 @@ const direct={
   fail(e){console.warn(e);
     if(borrowed)return;
     if(!this.soft){this.soft=true;this.open();send('k')}
-    else if(MS){engine=buffered;this.stop();cv.hidden=true;buffered.apply();icons();try{ws.close()}catch{}}
+    else if(MS){engine=buffered;this.stop();cv.hidden=true;buffered.apply();icons();again()}
     else noVideo()},
   video(b){
-    const m=parse(b);ack(m.time);
-    if(this.fresh&&!m.key)return;
-    this.fresh=false;const t=m.time/9e4;clock.arrive(t);
+    const m=parse(b),t=m.time/9e4;ack(m.time);
+    if(this.fresh&&!m.key||t<=this.seen&&t>this.seen-5)return; // ao trocar de caminho, um pedaço chega pelos dois
+    this.fresh=false;clock.arrive(t);this.seen=t;if(via)clock.image(t);
     this.coming.push({t,key:m.key,data:m.parts[0]});this.tick()},
   sound(b){
-    const m=parse(b),t=m.time/48e3;clock.arrive(t+(m.parts.length-1)*1024/48e3);
+    const m=parse(b),t=m.time/48e3;
+    if(t<=this.heard&&t>this.heard-5)return;
+    clock.arrive(t+(m.parts.length-1)*1024/48e3);this.heard=t+(m.parts.length-1)*1024/48e3;
     m.parts.forEach((p,i)=>this.sounds.push({at:m.time+i*1024,data:p}));this.tick()},
   // Entrega ao decodificador só o que vai tocar logo: ele guarda poucos quadros prontos.
   feed(){
@@ -274,6 +311,7 @@ const direct={
     if(engine===this){cv.hidden=false;if(buffered.ms)buffered.close()}},
   tick(){
     if(ended||engine!==this&&!twin)return;
+    if(document.hidden)moq.tick();
     clock.tick();this.feed();this.listen();
     if(document.hidden)this.paint();
     if(secs()-(this.told??0)>.4)this.follow();
@@ -294,7 +332,7 @@ const direct={
     const keep=q.slice(0,k).filter(x=>x.desc).slice(-1);
     this.coming=[...keep,...q.slice(k)];this.need=true;this.empty();skipped++;clock.set(q[k].t,1,true)},
   empty(){for(const f of this.ready.splice(0))f.close()},
-  clear(){this.coming=this.coming.filter(x=>x.desc).slice(-1);this.sounds=[];this.empty();this.need=true;this.first=false;this.moved=0},
+  clear(){this.coming=this.coming.filter(x=>x.desc).slice(-1);this.sounds=[];this.seen=this.heard=-1;this.empty();this.need=true;this.first=false;this.moved=0},
   async start(){
     if(this.ctx)return;
     const opened=mixer.open(),c=this.ctx=mixer.ctx;
@@ -380,7 +418,7 @@ const buffered={
       catch(e){noVideo();return}
       for(const k of['v','a']){this.sb[k].addEventListener('updateend',()=>{this.begin();this.pump(k)});this.sb[k].addEventListener('error',()=>this.broken())}
       this.pump('v');this.pump('a')})},
-  broken(){this.dead=true;try{ws.close()}catch{}},
+  broken(){this.dead=true;again()},
   audioInit(b){this.first=b;if(this.ms&&!this.dead){this.q.a.push(b);this.pump('a')}},
   video(b){ack(parse(b).time);this.q.v.push(b);this.pump('v')},
   sound(b){if(!this.ms)return;this.q.a.push(b);this.pump('a')},
@@ -421,7 +459,7 @@ const buffered={
 };
 const keepUp=()=>{if(engine===buffered)buffered.tick()};
 // Em segundo plano o relógio da página quase para; o do vídeo continua.
-setInterval(()=>{keepUp();if(engine===direct)direct.tick()},100);v.addEventListener('timeupdate',()=>{if(document.hidden)keepUp()});
+setInterval(()=>{moq.tick();keepUp();if(engine===direct)direct.tick()},100);v.addEventListener('timeupdate',()=>{if(document.hidden)keepUp()});
 
 // ---------- Telinha (miniplayer) e tela cheia do iPhone
 // Com outro aplicativo na frente, o celular põe a página para dormir: o som do modo direto para e o
@@ -454,7 +492,7 @@ let engine=buffered;
 const find=(b,s)=>{for(let i=4;i<b.length-4;i++)if(b[i]===s.charCodeAt(0)&&b[i+1]===s.charCodeAt(1)&&b[i+2]===s.charCodeAt(2)&&b[i+3]===s.charCodeAt(3))return i;return-1};
 const send=t=>{if(ws?.readyState===1)ws.send(t)};
 // Conta ao BlayLive até onde o vídeo chegou: se a internet ficar para trás, ele pula para o agora.
-function ack(t){got=t;tell()}
+function ack(t){if(!via){got=t;tell()}}
 // Também pelo relógio (embaixo): o último aviso precisa chegar mesmo que nada mais chegue aqui. Sem ele,
 // o servidor espera por este aviso, esta página espera pelo servidor, e a transmissão congela.
 function tell(){const n=performance.now();if(got!==null&&n-lastAck>500){lastAck=n;send('a'+got);got=null}}
@@ -466,42 +504,164 @@ async function choose(){
     if(a.supported&&b.supported)engine=direct;
   }catch(e){console.warn(e)}
 }
+// O MoQ repete o formato em cada quadro completo: só o que mudou interessa.
+let headed=false;
+const same=(a,b)=>!!a&&a.length===b.length&&a.every((x,i)=>x===b[i]);
+function format(m){tries=0;firstFail=0;cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps'}
 function take(d){
   const b=d.subarray(1);
-  if(d[0]===1)last.v=b;else if(d[0]===2)last.a=b;
+  if(d[0]===6)return format(JSON.parse(new TextDecoder().decode(b)));
+  if(d[0]===7)return;
+  if(d[0]===1){if(headed&&same(last.v,b))return;last.v=b.slice();headed=true}
+  else if(d[0]===2){if(headed&&same(last.a,b))return;last.a=b.slice()}
   for(const x of twin?[engine,direct]:[engine]){
     if(d[0]===1){x.start();x.init(b)}else if(d[0]===2)x.audioInit?.(b);
     else if(d[0]===3)x.video(b);else x.sound(b)}
 }
+// Pacote: vários quadros e sons em uma mensagem só, cada um com o seu tamanho na frente.
+function unpack(d){for(let i=10;i+4<=d.length;){const n=(d[i]<<24|d[i+1]<<16|d[i+2]<<8|d[i+3])>>>0;take(d.subarray(i+4,i+4+n));i+=4+n}}
+// Recomeça de um quadro completo, por onde o vídeo estiver vindo.
+function again(){headed=false;engine.reset();if(via)moq.restart();else try{ws.close()}catch{}}
+
+// ---------- MoQ: cada pedaço vem no próprio fluxo, então um que se perde não segura os outros.
+// O WebSocket continua aberto para os avisos, e assume o vídeo quando o MoQ não funciona.
+const vi=n=>{let len=1;while(len<8&&n>=2**(7*len))len++;const b=new Uint8Array(len);let x=BigInt(n);for(let i=len-1;i>=0;i--){b[i]=Number(x&255n);x>>=8n}b[0]|=(0xff00>>(len-1))&255;return b};
+const glue=(...p)=>{p=p.map(x=>typeof x==='number'?vi(x):x);const o=new Uint8Array(p.reduce((s,x)=>s+x.length,0));let i=0;for(const x of p){o.set(x,i);i+=x.length}return o};
+const word=s=>{const b=new TextEncoder().encode(s);return glue(b.length,b)};
+const message=(t,...p)=>{const b=glue(...p);return glue(t,Uint8Array.of(b.length>>8,b.length&255),b)};
+class Reader{
+  constructor(s){this.r=s.getReader();this.b=new Uint8Array(0)}
+  async need(n){
+    if(this.b.length>=n)return;
+    const all=[this.b];let have=this.b.length;
+    while(have<n){const{value,done}=await this.r.read();if(done)throw new Error('fim');all.push(value);have+=value.length}
+    this.b=glue(...all)}
+  async take(n){await this.need(n);const x=this.b.subarray(0,n);this.b=this.b.subarray(n);return x}
+  async vi(){const f=(await this.take(1))[0];let k=0;while(k<8&&f&(128>>k))k++;let v=k<7?f&(127>>k):0;if(k)for(const y of await this.take(k))v=v*256+y;return v}
+  async message(){const t=await this.vi(),h=await this.take(2);return{t,b:await this.take(h[0]*256+h[1])}}
+}
+class Session{
+  constructor(key){this.at=0;this.born=secs();this.run(key).catch(e=>this.close(e))}
+  async run(key){
+    const w=this.w=new WebTransport('https://draft-18.cloudflare.mediaoverquic.com/'+key,{protocols:['moqt-18'],congestionControl:'low-latency'});
+    w.closed.then(()=>this.close(),e=>this.close(e));
+    await w.ready;
+    (await w.createUnidirectionalStream()).getWriter().write(message(0x2F00)).catch(()=>{});
+    this.streams(w);
+    const ask=await w.createBidirectionalStream();
+    // Assina a transmissão (o canal é só dela); com fila, o mais novo vem primeiro.
+    ask.writable.getWriter().write(message(3,0,2,word('blay'),word('live'),word('v'),1,0x22,2)).catch(()=>{});
+    const r=new Reader(ask.readable),m=await r.message();
+    if(m.t!==4)throw new Error('recusado');
+    moq.ask();
+    for(;;)await r.message()}
+  async streams(w){
+    const r=w.incomingUnidirectionalStreams.getReader();
+    try{for(;;){const{value,done}=await r.read();if(done)return;this.stream(value).catch(()=>{})}}catch{}}
+  async stream(s){
+    const r=new Reader(s),t=await r.vi();
+    if((t&0x90)!==0x10)return; // só os pedaços interessam
+    await r.vi();const g=await r.vi();
+    if((t&6)===4)await r.vi();
+    if(!(t&32))await r.take(1);
+    for(let o=-1;;){
+      o+=1+await r.vi();
+      if(t&1)await r.take(await r.vi());
+      const n=await r.vi();if(!n){await r.vi();continue}
+      const b=await r.take(n);if(this.dead)return;
+      this.at=moq.at=secs();moq.put(g,o,b)}}
+  close(e){if(this.dead)return;this.dead=true;if(e)console.warn('moq',e);try{this.w.close()}catch{}moq.list=moq.list.filter(s=>s!==this)}
+}
+const moq={
+  key:null,list:[],box:new Map(),ends:new Map(),g:-1,o:0,at:0,stuck:0,asked:0,entered:0,pace:.6,opened:0,hold:0,fails:0,
+  can:()=>!!window.WebTransport&&engine===direct,
+  // O servidor contou se há canal (`k`) e se o vídeo desta página deixou de vir pelo WebSocket (`v`).
+  offer(m){
+    if(!m.k&&secs()-this.at<.4&&this.key){via=true;send('m1');return} // o aviso atrasou: continua chegando por aqui
+    if(!!m.v!==via){via=!!m.v;if(!via)this.restart()}
+    this.entered=secs();
+    if(m.k!==this.key){this.stop();this.key=m.k??null;this.pace=.6;this.opened=this.hold=0}
+    this.tick()},
+  stop(){for(const s of[...this.list])s.close();this.restart()},
+  restart(){this.box.clear();this.ends.clear();this.g=-1;this.stuck=0},
+  ask(){const n=secs();if(n-this.asked>1.05){this.asked=n;send('k')}},
+  put(g,o,b){
+    if(g<this.g||g===this.g&&o<this.o)return;
+    if(!this.box.has(g))this.box.set(g,new Map());
+    this.box.get(g).set(o,b);
+    if(o===0)this.ends.set(g-1,new DataView(b.buffer,b.byteOffset).getUint32(15)); // quantos pedaços teve o anterior
+    this.drain()},
+  head(after,last){let k=-1;for(const[g,m]of this.box)if(g>after&&m.has(0)&&(k<0||(last?g>k:g<k)))k=g;return k},
+  go(g){this.g=g;this.o=0;this.stuck=0;for(const k of this.box.keys())if(k<g)this.box.delete(k);for(const k of this.ends.keys())if(k<g)this.ends.delete(k)},
+  // Entrega na ordem. Falta um pedaço: espera ele chegar; se demorar, segue do próximo quadro completo.
+  drain(){
+    if(this.g<0){const g=this.head(-1,true);if(g<0){if(via||secs()-this.asked>3)this.ask();return}this.go(g)}
+    for(;;){
+      const b=this.box.get(this.g)?.get(this.o);
+      if(b){this.box.get(this.g).delete(this.o++);this.stuck=0;this.give(b);if(this.g<0)return;continue}
+      if(this.o>=(this.ends.get(this.g)??1/0)&&this.box.get(this.g+1)?.has(0)){this.go(this.g+1);continue}
+      break}
+    const more=this.box.get(this.g)?.size||this.head(this.g)>=0;
+    if(!more){this.stuck=0;return}
+    const n=secs();this.stuck||=n;
+    if(n-this.stuck<.6)return;
+    const g=this.head(this.g);if(g<0)this.ask();else{this.go(g);this.drain()}},
+  give(b){
+    if(!via){via=true;clock.late=[];send('m1')}
+    if(this.pace>.6||this.fails)this.good();
+    bytes+=b.length;unpack(b)},
+  good(){this.pace=.6;if(secs()-this.entered>60)this.fails=0},
+  tick(){
+    if(!this.key||ended)return;
+    if(engine!==direct&&!borrowed){if(via)this.leave();return}
+    const n=secs();if(this.box.size)this.drain();
+    // Sem nada chegando: o vídeo volta a vir pelo WebSocket enquanto o MoQ tenta de novo.
+    if(via&&n-Math.max(this.at,this.entered)>2)this.leave();
+    if(n<this.hold)return;
+    // Uma conexão que morreu demora a avisar: abre outra ao lado, e fica a que funcionar.
+    const alive=this.list.at(-1)?.at&&n-this.list.at(-1).at<1.5;
+    if(alive&&this.list.length>1&&n-this.list.at(-1).born>1)this.list[0].close();
+    if(n-this.at>this.pace&&n-this.opened>Math.max(this.pace,this.list.length?1.2:.3)){
+      if(this.list.length>1)this.list[0].close();
+      if(this.opened)this.pace=Math.min(this.pace*1.6,15);
+      this.opened=n;this.list.push(new Session(this.key))}},
+  leave(){
+    via=false;send('m0');this.restart();
+    this.hold=secs()+Math.min(60,3*2**this.fails++);this.entered=secs()}
+};
+
 function connect(){
   if(ended)return;
-  const me=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+location.pathname.replace(/\/+$/,'')+'/ws');
-  ws.binaryType='arraybuffer';got=null;engine.reset();
+  const me=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+location.pathname.replace(/\/+$/,'')+'/ws'+(moq.can()?'?moq=1':''));
+  ws.binaryType='arraybuffer';got=null;if(!via){headed=false;engine.reset()}
   ws.onmessage=e=>{
     if(me!==ws)return;
     lastMsg=performance.now();
-    if(typeof e.data==='string'){const m=JSON.parse(e.data);
-      if(m.t==='cfg'){tries=0;firstFail=0;cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps'}
+    if(typeof e.data==='string'){
+      if(e.data==='p')return;
+      const m=JSON.parse(e.data);
+      if(m.t==='cfg'){headed=false;format(m)}
+      else if(m.t==='moq'){tries=0;if(moq.can())moq.offer(m)}
       else if(m.t==='n'){const p=$('people');p.hidden=false;p.textContent=m.n+tr(' assistindo',' watching')}
       else if(m.t==='end'){ended=true;finish()}
       return}
+    if(via)return;
     bytes+=e.data.byteLength;
     const d=new Uint8Array(e.data);
-    if(d[0]!==5)take(d);
-    // Pacote: vários quadros e sons em uma mensagem só, cada um com o seu tamanho na frente.
-    else for(let i=10;i+4<=d.length;){const n=(d[i]<<24|d[i+1]<<16|d[i+2]<<8|d[i+3])>>>0;take(d.subarray(i+4,i+4+n));i+=4+n}
+    if(d[0]!==5)take(d);else unpack(d);
     tell();
   };
   ws.onclose=()=>{
     if(ended||me!==ws)return;
-    firstFail=firstFail||Date.now();
+    if(via&&secs()-moq.at<2){setTimeout(connect,Math.min(2000,300*2**tries++));return} // o vídeo continua chegando pelo MoQ
+    via=false;firstFail=firstFail||Date.now();
     if(Date.now()-firstFail>45000){ended=true;say(tr('Transmissão fora do ar','Stream offline'),tr('Quem transmite pode ter perdido a internet ou encerrado. Peça um link novo.','The streamer may have lost their connection or stopped. Ask for a new link.'));badge(tr('Fora do ar','Offline'));return}
     // O direto ainda tem imagem guardada: ele mesmo avisa se ela acabar.
     if(engine!==direct||!clock.on)away();
     setTimeout(connect,Math.min(4000,300*2**tries++));
   };
 }
-function finish(){say(tr('A transmissão acabou','The stream has ended'),tr('Obrigado por assistir.','Thanks for watching.'));badge(tr('Encerrada','Ended'));$('people').hidden=true;$('unmute').classList.remove('on');v.pause();mixer.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
+function finish(){moq.stop();say(tr('A transmissão acabou','The stream has ended'),tr('Obrigado por assistir.','Thanks for watching.'));badge(tr('Encerrada','Ended'));$('people').hidden=true;$('unmute').classList.remove('on');v.pause();mixer.ctx?.close().catch(()=>{});if(document.pictureInPictureElement)document.exitPictureInPicture()}
 
 // Tela do celular acesa enquanto há transmissão e a página está à vista. O navegador solta o pedido
 // quando a página some, e pode recusar com a economia de bateria ligada: por isso tenta de novo.
@@ -519,8 +679,9 @@ document.addEventListener('visibilitychange',keepAwake);
 setInterval(tell,500);
 setInterval(()=>{
   keepAwake();
+  if(via&&performance.now()-lastMsg>2000)send('p');
   // A conexão morreu sem avisar (troca de wi-fi, celular que dormiu): abre outra.
-  if(cfg&&!ended&&ws?.readyState===1&&performance.now()-lastMsg>5000){const old=ws;ws=null;try{old.close()}catch{}lastMsg=performance.now();connect()}
+  if(cfg&&!ended&&ws?.readyState===1&&performance.now()-lastMsg>(via?9000:5000)){const old=ws;ws=null;try{old.close()}catch{}lastMsg=performance.now();connect()}
   const extra=engine.stats();
   if($('stats').classList.contains('on'))$('stats').textContent=
 `${tr('Imagem      ','Picture     ')}${cfg?.w??0}×${cfg?.h??0}
@@ -528,7 +689,7 @@ ${tr('Quadros     ','Frames      ')}${shown}/s
 ${tr('Rede        ','Network     ')}${(bytes*8/1e6).toFixed(1)} Mbps
 ${extra}
 ${tr('Saltos      ','Skips       ')}${skipped}
-${tr('Modo        ','Mode        ')}${engine===direct?tr('direto','direct'):tr('reserva','fallback')}`;
+${tr('Modo        ','Mode        ')}${engine===direct?tr('direto','direct'):tr('reserva','fallback')}${via?' · MoQ':''}`;
   bytes=0;shown=0;
 },1000);
 

@@ -8,6 +8,13 @@ if (-not (Test-Path "$tool\dlltool.exe")) {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 $env:Path = "$tool;$env:Path"
+# Uma peça da conexão segura (ring) é em C. Sem o gcc no PC, serve o clang que já vem nas ferramentas do Android.
+$clang = "$PSScriptRoot\ferramentas-android\sdk\ndk\toolchains\llvm\prebuilt\windows-x86_64\bin"
+if (-not (Get-Command gcc -ErrorAction Ignore) -and (Test-Path "$clang\clang.exe")) {
+    $env:CC_x86_64_pc_windows_gnu = "$clang\clang.exe"
+    $env:AR_x86_64_pc_windows_gnu = "$clang\llvm-ar.exe"
+    $env:CFLAGS_x86_64_pc_windows_gnu = "--target=x86_64-w64-windows-gnu -ffreestanding -isystem $PSScriptRoot/tools/cinc".Replace("\", "/")
+}
 switch ($Mode) {
     "release" {
         # Tira do .exe os caminhos desta máquina (que incluem o nome do usuário).

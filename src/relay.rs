@@ -1,7 +1,9 @@
 //! O caminho do link: manda a transmissão, uma vez só, para `servidor/worker.js`, que entrega a quem
 //! assiste. Não cria endereço nenhum, então o link abre na hora. O mesmo arquivo serve ao Android;
-//! só a conexão segura muda (`Wire`). Sem ninguém assistindo, nada é enviado.
-use crate::guard::Hold;
+//! só a conexão segura muda (`Wire`). Sem ninguém assistindo, nada é enviado. Quem consegue recebe o
+//! vídeo pelo MoQ (`moq.rs`), quase sem atraso; esta conexão fica para os avisos e para os outros.
+use crate::guard::{self, Hold};
+use crate::moq::{self, frame, Pack, Side};
 use crate::server::{Feedback, Hub};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -48,61 +50,24 @@ const PING_LIVE: Duration = Duration::from_secs(2);
 const SILENT: Duration = Duration::from_secs(50);
 const SILENT_LIVE: Duration = Duration::from_secs(8);
 
-/// Vários quadros e sons em uma mensagem. Formato lido por `servidor/worker.js` e `web/player.html`:
-/// 5, sinais (1 = começa em um quadro completo, 2 = tem vídeo), instante do último quadro (8 bytes)
-/// e, para cada parte, o tamanho (4 bytes) e o conteúdo.
-#[derive(Default)]
-struct Pack {
-    data: Vec<u8>,
-    since: Option<Instant>,
-}
-
-impl Pack {
-    fn add(&mut self, part: &[u8], video: Option<(bool, u64)>) {
-        if self.data.is_empty() {
-            self.data.extend([5, 0]);
-            self.data.extend([0; 8]);
-            self.since = Some(Instant::now());
-            if matches!(video, Some((true, _))) {
-                self.data[1] |= 1;
-            }
-        }
-        if let Some((_, time)) = video {
-            self.data[1] |= 2;
-            self.data[2..10].copy_from_slice(&time.to_be_bytes());
-        }
-        self.data.extend((part.len() as u32).to_be_bytes());
-        self.data.extend(part);
-    }
-
-    fn due(&self) -> bool {
-        self.since.is_some_and(|t| t.elapsed() >= SLICE)
-    }
-
-    fn take(&mut self) -> Option<Message> {
-        self.since = None;
-        (!self.data.is_empty()).then(|| Message::binary(std::mem::take(&mut self.data)))
-    }
-}
-
-/// Instante e tipo do quadro, lidos do próprio pedaço de MP4 (`mp4::fragment`, sempre igual).
-fn frame(part: &[u8]) -> Option<(bool, u64)> {
-    if part.first() != Some(&3) || part.len() < 101 {
-        return None;
-    }
-    let time = u64::from_be_bytes(part[61..69].try_into().ok()?);
-    Some((part[97..101] == [2, 0, 0, 0], time))
-}
-
 /// Mantém a transmissão no link até ela acabar. `connect` abre uma conexão nova com o servidor.
 pub fn run<S: Wire>(hub: &Hub, key: &str, connect: impl Fn() -> std::io::Result<S>, on: impl Fn(Event)) {
+    let side = Side::default();
+    std::thread::scope(|s| {
+        s.spawn(|| guard::catch(|| moq::run(hub, &side)));
+        guard::catch(|| hold(hub, &side, key, connect, on));
+        side.quit.store(true, Relaxed);
+    });
+}
+
+fn hold<S: Wire>(hub: &Hub, side: &Side, key: &str, connect: impl Fn() -> std::io::Result<S>, on: impl Fn(Event)) {
     let mut wait = 300;
     while !hub.closed() {
         let began = Instant::now();
         match open(hub, key, &connect) {
             Ok(mut ws) => {
                 on(Event::Up);
-                let _ = pump(hub, &mut ws);
+                let _ = pump(hub, side, &mut ws);
                 hub.set_remote(0);
                 if hub.closed() {
                     finish(&mut ws);
@@ -124,6 +89,7 @@ pub fn run<S: Wire>(hub: &Hub, key: &str, connect: impl Fn() -> std::io::Result<
 fn open<S: Wire>(hub: &Hub, key: &str, connect: &impl Fn() -> std::io::Result<S>) -> Result<WebSocket<S>, Error> {
     let mut request = format!("wss://{}/{}/up", host(), hub.code).into_client_request()?;
     request.headers_mut().insert("x-blay-key", key.parse().map_err(|_| Error::AttackAttempt)?);
+    request.headers_mut().insert("x-blay-moq", tungstenite::http::HeaderValue::from_static("18"));
     let wire = connect()?;
     let raw = wire.raw().try_clone()?;
     raw.set_nodelay(true)?;
@@ -147,11 +113,13 @@ fn done(r: Result<(), Error>) -> Result<bool, Error> {
     }
 }
 
-fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
+fn pump<S: Wire>(hub: &Hub, side: &Side, ws: &mut WebSocket<S>) -> Result<(), Error> {
     let mut feed: Option<(Receiver<Message>, Arc<Feedback>)> = None;
     let mut pack = Pack::default();
     let mut next: Option<Message> = None; // quadro completo, que começa o próximo pacote
     let mut clear = true;
+    let mut here: Option<usize> = None; // quantos precisam do vídeo por aqui; sem resposta, todos
+    let mut told: Option<bool> = None; // o que o servidor sabe do MoQ
     let (mut heard, mut pinged) = (Instant::now(), Instant::now());
     while !hub.closed() {
         // 1. O que o servidor conta.
@@ -162,13 +130,18 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
                     let t = t.as_str();
                     if let Some(n) = t.strip_prefix('n').and_then(|n| n.parse::<usize>().ok()) {
                         hub.set_remote(n);
-                        if n == 0 {
+                        if here.unwrap_or(n) == 0 {
                             (feed, next) = (None, None);
                             pack = Pack::default();
                         } else if feed.is_none() {
                             pack = Pack::default();
                             feed = hub.relay();
                         }
+                    } else if let Some(n) = t.strip_prefix('w').and_then(|n| n.parse().ok()) {
+                        here = Some(n); // logo em seguida vem o "n"
+                    } else if let Some(token) = t.strip_prefix('m') {
+                        *side.token.hold() = Some(token.to_string());
+                        told = Some(false);
                     } else if let Some(n) = t.strip_prefix('a').and_then(|n| n.parse::<u64>().ok()) {
                         if let Some((_, back)) = &feed {
                             back.arrived(n);
@@ -183,6 +156,8 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
                         hub.dropped();
                     } else if let Some(n) = t.strip_prefix('l').and_then(|n| n.parse().ok()) {
                         hub.set_slow(n);
+                    } else if let Some(n) = t.strip_prefix('v').and_then(|n| n.parse().ok()) {
+                        hub.set_pace(n);
                     }
                 }
                 Ok(Message::Close(_)) => return Ok(()),
@@ -206,6 +181,11 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
         if pinged.elapsed() > if feed.is_some() { PING_LIVE } else { PING } {
             pinged = Instant::now();
             clear = done(ws.send(Message::Ping(Default::default())))?;
+        }
+        let up = side.up.load(Relaxed);
+        if told.is_some_and(|t| t != up) {
+            told = Some(up);
+            clear = done(ws.send(Message::text(if up { "M1" } else { "M0" })))?;
         }
         if hub.photo_new.swap(false, Relaxed) {
             let mut v = vec![9];
@@ -236,8 +216,8 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
         match got {
             // Formato do vídeo e do som: vai sozinho, na ordem.
             Ok(m) if m.is_text() || matches!(m.clone().into_data().first(), Some(1 | 2)) => {
-                if let Some(p) = pack.take() {
-                    clear &= done(ws.write(p))?;
+                if !pack.data.is_empty() {
+                    clear &= done(ws.write(Message::binary(pack.take())))?;
                 }
                 clear &= done(ws.send(m))?;
             }
@@ -246,7 +226,7 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
                 let video = frame(&part);
                 if matches!(video, Some((true, _))) && !pack.data.is_empty() {
                     next = Some(m);
-                    clear &= done(ws.send(pack.take().unwrap()))?;
+                    clear &= done(ws.send(Message::binary(pack.take())))?;
                     continue;
                 }
                 back.left();
@@ -256,8 +236,8 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
             // O `Hub` desistiu desta fila (o formato mudou com ela cheia): pega outra.
             Err(RecvTimeoutError::Disconnected) => feed = hub.relay(),
         }
-        if pack.due() {
-            clear &= done(ws.send(pack.take().unwrap()))?;
+        if pack.due(SLICE) {
+            clear &= done(ws.send(Message::binary(pack.take())))?;
         }
     }
     Ok(())
@@ -272,46 +252,5 @@ fn finish<S: Wire>(ws: &mut WebSocket<S>) {
     let since = Instant::now();
     if ws.send(Message::text(r#"{"t":"end"}"#)).is_ok() {
         while since.elapsed() < Duration::from_secs(2) && ws.read().is_ok() {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn part(key: bool, time: u64) -> Vec<u8> {
-        let mut v = vec![3];
-        v.extend(crate::mp4::fragment(1, time, &[(b"abc", 1500, key)]));
-        v
-    }
-
-    #[test]
-    fn le_o_instante_e_o_tipo_do_quadro() {
-        assert_eq!(frame(&part(true, 90_000)), Some((true, 90_000)));
-        assert_eq!(frame(&part(false, 5 << 33)), Some((false, 5 << 33)));
-        assert_eq!(frame(&[4; 200]), None);
-    }
-
-    #[test]
-    fn pacote_no_formato_do_servidor() {
-        let mut p = Pack::default();
-        let (a, b) = (part(true, 7), part(false, 8));
-        p.add(&a, frame(&a));
-        p.add(&[4, 1, 2], None);
-        p.add(&b, frame(&b));
-        let d = p.take().unwrap().into_data();
-        assert_eq!(d[..2], [5, 3]);
-        assert_eq!(u64::from_be_bytes(d[2..10].try_into().unwrap()), 8);
-        let (mut at, mut parts) = (10, vec![]);
-        while at < d.len() {
-            let n = u32::from_be_bytes(d[at..at + 4].try_into().unwrap()) as usize;
-            parts.push(d[at + 4..at + 4 + n].to_vec());
-            at += 4 + n;
-        }
-        assert_eq!(parts, vec![a, vec![4, 1, 2], b]);
-        assert!(p.take().is_none());
-        // Só som: sem o sinal de vídeo.
-        p.add(&[4], None);
-        assert_eq!(p.take().unwrap().into_data()[1], 0);
     }
 }

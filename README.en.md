@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 9 MB<br><a href="../../releases/download/android-v2.0.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 1 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 11 MB<br><a href="../../releases/download/android-v2.0.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 1 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela-en.png)
 
@@ -108,7 +108,7 @@ As with any internet access, these services receive your IP address. See the pri
 - **GPU or CPU,** you choose which one does the work.
 - **Change while live:** switch window, quality or GPU/CPU without stopping. The link stays the same.
 - **The link opens right away,** and changes with every stream: once you stop, the old one no longer works.
-- **Smooth:** viewers see everything about 2 seconds later, with picture and sound always together, and that margin covers short internet hiccups. The video is never recorded.
+- **Almost no delay:** streaming from a PC with good internet, viewers see things less than 1 second later, with picture and sound always together. If someone's internet fails, their margin grows by itself to avoid freezing. The video is never recorded.
 - **Simple player,** in English or Portuguese depending on the viewer's browser: volume, full screen and picture-in-picture.
 - **Easy on the graphics card:** only new images are processed. What repeats on screen costs nothing again.
 - **Light:** with another window in front and no stream running, it barely uses the CPU.
@@ -137,10 +137,10 @@ Black is the one in the picture at the top. Switch any time with the dots in the
 | Capture | `src/capture.rs`, `src/win10.rs`, `src/gfx.rs`, `src/hdr.rs` | Windows Graphics Capture; scales and converts on the GPU, HDR screens included |
 | Video | `src/encoder.rs` | H.264 on the GPU's video chip or on the CPU (Media Foundation) |
 | Sound | `src/audio.rs`, `src/procs.rs` | App: only its sound. Entire screen: PC sound without the Discord app. Clips: with Discord and, if you want, the microphone |
-| Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |
+| Player | `web/player.html`, `src/server.rs`, `src/mp4.rs` | Video over MoQ or WebSocket, decoded frame by frame (WebCodecs), with a regular player as fallback |
 | Clips | `src/clip.rs`, `src/tape.rs`, `src/keys.rs`, `src/popup.rs` | Keeps the last seconds already compressed, watches the shortcut and saves an MP4 |
 | Updates | `src/update.rs` | Checks GitHub for a new version, downloads it, verifies the SHA-256 and replaces the `.exe` |
-| Link | `src/relay.rs`, `src/net.rs`, `servidor/worker.js` | Sends the video only once to the server, which delivers it to the viewers |
+| Link | `src/moq.rs`, `src/relay.rs`, `src/net.rs`, `servidor/worker.js` | Sends the video only once to the server, which delivers it to viewers. Uses Cloudflare's MoQ, with almost no delay, and WebSocket as a fallback |
 | Discord profile | `src/discord.rs` | Shows the preview and the watch button, talking to the Discord app open on the PC |
 | Interface | `src/ui.rs`, `src/ui/clips.rs`, `src/tray.rs`, `src/lang.rs` | egui, in English and Portuguese |
 | Android | `android/` | The same link path, MP4 and clip buffer in Rust; Android screen, sound and encoder in Java |
@@ -167,9 +167,11 @@ To build the APK, see [`android/LEIA-ME.md`](android/LEIA-ME.md) (in Portuguese)
 
 ## Known limits
 
-- The server uses Cloudflare's free plan, shared by everyone who uses BlayLive. By the published rules, it adds up to about 20 hours of streaming with someone watching per day, all users combined (less with many viewers), but this limit has not been tested in practice yet. If it runs out, links stop working, and everything is back at 00:00 UTC.
+- Video goes through Cloudflare's MoQ, which is in beta: today it is free with no published video limit, but that may change. If it stops, everything goes back to the old route by itself, with about 2 seconds of delay and a daily limit shared by everyone who uses BlayLive.
+- Viewers on an old browser or on a network that blocks MoQ (some company networks, and iPhone before iOS 26.4) use the old route, with about 2 seconds of delay.
 - The streamer sends the video only once: 1080p60 uses about 8 Mbps of upload, no matter how many people watch.
-- Viewers see everything about 2 seconds later. That margin covers short internet hiccups, so picture and sound do not stutter. If the connection gets worse, it grows up to about 4 seconds and then shrinks by itself.
+- The Android app still uses the old route, with about 2 seconds of delay.
+- The player's margin starts at just over half a second and shrinks if all goes well. When someone's internet fails, it grows, up to about 4 seconds, and then shrinks by itself. The first hiccups may still cause a short pause.
 - If the streamer's internet cannot keep up with the chosen quality, the video gets lighter by itself (less sharp or fewer frames per second) and improves again when possible. An internet connection that stops for several seconds still causes a pause.
 - With Discord open **inside the browser**, its call goes into the stream along with the browser's sound.
 - Two windows of the same browser share their sound.

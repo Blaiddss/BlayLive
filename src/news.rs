@@ -15,6 +15,27 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [3, 0, 0],
+        news: &[
+            (
+                "Quase sem atraso: com internet boa, quem assiste vê menos de 1 segundo depois. Antes eram uns 2 segundos.",
+                "Almost no delay: with good internet, viewers see things less than 1 second later. It used to be about 2 seconds.",
+            ),
+            (
+                "A folga contra travamentos agora se ajusta à internet de cada um: cresce se ela falha e diminui quando melhora.",
+                "The margin against freezing now adapts to each viewer's internet: it grows when it fails and shrinks when it improves.",
+            ),
+            (
+                "Muito mais gente pode transmitir no mesmo dia: o vídeo quase não gasta mais o limite do servidor.",
+                "Many more people can stream on the same day: video barely uses the server's daily limit anymore.",
+            ),
+            (
+                "Se o caminho novo não funcionar na rede de alguém, o vídeo passa sozinho para o antigo.",
+                "If the new route does not work on someone's network, the video switches to the old one by itself.",
+            ),
+        ],
+    },
+    Release {
         version: [2, 0, 1],
         news: &[
             (

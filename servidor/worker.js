@@ -20,6 +20,9 @@ const MAX_LAG = 90000 * 4;
 const SLOW = 90000 * 1.2;
 /** Parado este tempo sem confirmar nada, a conexão morreu: fecha, e o player abre outra. */
 const DEAD = 10000;
+/** O MoQ leva o vídeo quase sem atraso. Cada transmissão tem um canal só dela: com um canal para
+ *  todos, quem assiste a uma conseguiria descobrir as outras. */
+const MOQ = 'https://api.cloudflare.com/client/v4/accounts/';
 const HTML = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' };
 
 // Português para navegador em português; inglês para os outros.
@@ -36,7 +39,61 @@ export class Link extends DurableObject {
     super(ctx, env);
     this.head = {};   // formato do vídeo e do som, para quem chega no meio
     this.state = new Map();
-    for (const ws of ctx.getWebSockets('v')) this.state.set(ws, fresh());
+    for (const ws of ctx.getWebSockets('v')) this.state.set(ws, { ...fresh(), moq: !!ws.deserializeAttachment()?.moq });
+    // "p" é só para o player saber que a conexão está viva; a resposta sai sem acordar o objeto.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('p', 'p'));
+    // Sem vídeo passando por aqui, o objeto dorme e acorda sem memória.
+    ctx.blockConcurrencyWhile(async () => { this.moq = await ctx.storage.get('moq'); });
+  }
+
+  // ---------- canal do MoQ
+
+  /** Devolve o canal desta transmissão, criando na primeira vez. Sem ele, o vídeo vai por aqui. */
+  channel() { return this.making ??= this.create().finally(() => { this.making = undefined; }); }
+
+  async create() {
+    if (this.moq || !this.env.MOQ) return this.moq;
+    try {
+      const r = await fetch(MOQ + this.env.CONTA + '/moq/relays', {
+        method: 'POST', body: JSON.stringify({ name: 'live' }), signal: AbortSignal.timeout(8000),
+        headers: { authorization: 'Bearer ' + this.env.MOQ, 'content-type': 'application/json' } });
+      const { result } = await r.json(), keys = result.issuers[0].cloudflare_tokens;
+      const pub = keys.find(k => k.operations.includes('publish')).secret, sub = keys.find(k => !k.operations.includes('publish')).secret;
+      this.moq = { id: result.uid, pub, sub, on: false };
+      await this.ctx.storage.put('moq', this.moq);
+      if (this.ended) await this.forget();   // acabou enquanto o canal era criado
+    } catch (e) { console.warn('moq', e); }
+    return this.moq;
+  }
+
+  /** Apaga tudo o que é desta transmissão. O canal que não puder ser apagado agora fica para depois. */
+  async forget() {
+    const id = this.moq?.id ?? await this.ctx.storage.get('sobra');
+    this.moq = undefined;
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.deleteAlarm();
+    if (!id) return;
+    try {
+      const r = await fetch(MOQ + this.env.CONTA + '/moq/relays/' + id, { method: 'DELETE', signal: AbortSignal.timeout(8000), headers: { authorization: 'Bearer ' + this.env.MOQ } });
+      if (r.ok || r.status === 404) return;
+    } catch {}
+    await this.ctx.storage.put('sobra', id);
+    await this.ctx.storage.setAlarm(Date.now() + 600000);
+  }
+
+  /** O que o player precisa para receber pelo MoQ. 'k' = a entrada do canal; 'v' = 1 se o vídeo
+   *  dele não vai por aqui. */
+  offer(ws) {
+    try { ws.send(JSON.stringify({ t: 'moq', k: this.moq?.on ? this.moq.sub : undefined, v: this.state.get(ws)?.moq ? 1 : 0 })); } catch {}
+  }
+
+  /** Muda por onde o vídeo chega a este espectador. */
+  route(ws, moq) {
+    if (!!this.state.get(ws)?.moq === moq) return;
+    this.state.set(ws, { ...fresh(), moq });
+    ws.serializeAttachment({ moq });
+    this.count();
+    if (!moq) this.begin(ws);
   }
 
   // ---------- o que o Worker pergunta
@@ -81,15 +138,30 @@ export class Link extends DurableObject {
       this.head = {};
       this.ctx.acceptWebSocket(server, ['up']);
       this.count(server);
+      // Versões até a 2.0.1 não pedem: para elas, tudo continua por aqui.
+      if (request.headers.get('x-blay-moq')) {
+        if (this.moq) this.moq.on = false;
+        this.ctx.waitUntil(this.channel().then(m => { if (m) try { server.send('m' + m.pub); } catch {} }));
+      } else if (this.moq) this.moq.on = false;
     } else {
       if (!this.up()) return new Response(null, { status: 503 });
       this.ctx.acceptWebSocket(server, ['v']);
-      this.state.set(server, fresh());
-      for (const part of [this.head.cfg, this.head[1], this.head[2]]) if (part) server.send(part);
+      const s = fresh();
+      this.state.set(server, s);
+      // Quem entende MoQ tenta primeiro por lá e avisa se precisar deste caminho.
+      s.moq = !!this.moq?.on && new URL(request.url).searchParams.has('moq');
+      server.serializeAttachment({ moq: s.moq });
+      this.offer(server);
       this.count();
-      this.ask(this.head.cfg ? 'k' : 'h');
+      if (!s.moq) this.begin(server);
     }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Começa a mandar o vídeo por aqui a este espectador. */
+  begin(ws) {
+    for (const part of [this.head.cfg, this.head[1], this.head[2]]) if (part) ws.send(part);
+    this.ask(this.head.cfg ? 'k' : 'h');
   }
 
   tell(text) { try { this.up()?.send(text); } catch {} }
@@ -105,7 +177,11 @@ export class Link extends DurableObject {
 
   count(up = this.up()) {
     const all = this.viewers(), text = '{"t":"n","n":' + all.length + '}';
-    try { up?.send('n' + all.length); } catch {}
+    try {
+      // Quantos precisam do vídeo por aqui: com zero, o programa nem manda.
+      if (this.moq) up?.send('w' + all.filter(ws => !this.state.get(ws)?.moq).length);
+      up?.send('n' + all.length);
+    } catch {}
     for (const ws of all) try { ws.send(text); } catch {}
   }
 
@@ -115,6 +191,9 @@ export class Link extends DurableObject {
     if (!s || typeof m !== 'string') return;
     if (m[0] === 'a') s.acked = +m.slice(1) || 0;
     else if (m === 'k') this.ask('k');
+    else if (m === 'm0' || m === 'm1' && this.moq) this.route(ws, m === 'm1');
+    // A internet dele não acompanha o MoQ: quanto do vídeo consegue passar, em %.
+    else if (/^s\d{1,3}$/.test(m)) this.tell('v' + m.slice(1));
   }
 
   async fromStreamer(up, m) {
@@ -122,18 +201,24 @@ export class Link extends DurableObject {
       if (m === '{"t":"end"}') {
         for (const ws of this.viewers()) try { ws.send(m); ws.close(1000); } catch {}
         this.ended = true;
-        await this.ctx.storage.deleteAll();
-        await this.ctx.storage.deleteAlarm();
         up.close(1000);
+        await this.forget();
+        return;
+      }
+      if (m === 'M1' || m === 'M0') {   // o programa entrou no canal, ou saiu
+        if (!this.moq) return;
+        this.moq.on = m === 'M1';
+        await this.ctx.storage.put('moq', this.moq);
+        for (const ws of this.viewers()) { if (!this.moq.on) this.route(ws, false); this.offer(ws); }
         return;
       }
       // Formato novo: todos recomeçam de um quadro completo.
       this.head = { cfg: m, 2: this.head[2] };
-      for (const s of this.state.values()) { s.wait = true; s.asked = true; s.sent = s.acked = 0; }
-      return this.all(m);
+      for (const s of this.state.values()) { if (s.moq) continue; s.wait = true; s.asked = true; s.sent = s.acked = 0; }
+      return this.video(m);
     }
     const d = new DataView(m), kind = d.getUint8(0);
-    if (kind === 1 || kind === 2) { this.head[kind] = m; return this.all(m); }
+    if (kind === 1 || kind === 2) { this.head[kind] = m; return this.video(m); }
     if (kind === 9) return m.byteLength > 1 ? this.ctx.storage.put('photo', m.slice(1)) : this.ctx.storage.delete('photo');
     if (kind !== 5) return;
 
@@ -145,6 +230,7 @@ export class Link extends DurableObject {
     let slow = 0;
     for (const [ws, s] of this.state) {
       if (ws.readyState !== 1) { this.state.delete(ws); continue; }
+      if (s.moq) continue;
       if (s.sent - s.acked > SLOW) slow++;
       if (!s.wait && s.sent - s.acked > MAX_LAG) { s.wait = true; s.since = now; s.asked = false; this.tell('d'); }
       if (s.wait) {
@@ -163,7 +249,8 @@ export class Link extends DurableObject {
     if (slow && now - (this.slowAt ?? 0) > 1000) { this.slowAt = now; this.tell('l' + slow); }
   }
 
-  all(m) { for (const ws of this.viewers()) try { ws.send(m); } catch {} }
+  /** Só para quem recebe o vídeo por aqui. */
+  video(m) { for (const ws of this.viewers()) if (!this.state.get(ws)?.moq) try { ws.send(m); } catch {} }
 
   webSocketClose(ws) { return this.left(ws); }
   webSocketError(ws) { return this.left(ws); }
@@ -180,7 +267,7 @@ export class Link extends DurableObject {
 
   async alarm() {
     if (this.up()) return this.ctx.storage.setAlarm(Date.now() + DAY);
-    await this.ctx.storage.deleteAll();
+    await this.forget();
   }
 }
 

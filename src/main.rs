@@ -12,6 +12,7 @@ mod h264;
 mod guard;
 mod keys;
 mod lang;
+mod moq;
 mod mp4;
 mod news;
 mod popup;

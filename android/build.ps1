@@ -1,6 +1,6 @@
 # Monta o APK do BlayLive. Uso: .\android\build.ps1 [-Emulador]
 # As ferramentas (JDK, SDK, NDK) ficam em ferramentas-android, fora do repositório.
-param([switch]$Emulador, [string]$Versao = '2.0.1', [int]$Numero = 20001)
+param([switch]$Emulador, [string]$Versao = '3.0.0', [int]$Numero = 30000)
 $raiz = Split-Path $PSScriptRoot; $f = "$raiz\ferramentas-android"; $sdk = "$f\sdk"; $bt = "$sdk\build-tools\36.1.0"; $app = "$PSScriptRoot\app"
 $w = "$f\montagem"; Remove-Item $w -Recurse -Force -ErrorAction Ignore; New-Item -ItemType Directory -Force "$w\gen", "$w\classes", "$w\apk", "$w\assets" | Out-Null
 $env:JAVA_HOME = "$f\jdk"; $env:Path = "$f\jdk\bin;$HOME\.cargo\bin;$raiz\tools\dlltool\target\release;$env:Path"; $env:CARGO_TARGET_DIR = "$f\alvo"
@@ -11,6 +11,8 @@ $sep = [char]0x1f
 foreach ($t in $tipos) {
     $alvo = "$($t[0])-linux-android"; $nome = $alvo.ToUpper().Replace('-', '_')
     Set-Item "env:CARGO_TARGET_${nome}_LINKER" "$ndk\clang.exe"
+    # A parte em C da conexão segura (ring).
+    $c = $alvo.Replace('-', '_'); Set-Item "env:CC_$c" "$ndk\clang.exe"; Set-Item "env:AR_$c" "$ndk\llvm-ar.exe"; Set-Item "env:CFLAGS_$c" "--target=${alvo}29"
     $env:CARGO_ENCODED_RUSTFLAGS = "-Clink-arg=--target=${alvo}29${sep}-Clink-arg=-Wl,-z,max-page-size=16384${sep}--remap-path-prefix=$HOME\.cargo=cargo${sep}--remap-path-prefix=$raiz=blaylive${sep}--remap-path-prefix=$HOME=home"
     cargo build --release --manifest-path "$PSScriptRoot\nucleo\Cargo.toml" --target $alvo; Falhou 'motor'
     New-Item -ItemType Directory -Force "$w\apk\lib\$($t[1])" | Out-Null

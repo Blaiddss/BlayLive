@@ -1,6 +1,6 @@
 [package]
 name = "blaylive"
-version = "2.0.1"
+version = "3.0.0"
 edition = "2021"
 description = "BlayLive - transmissão de tela e áudio"
 
@@ -14,6 +14,9 @@ egui = "0.38"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 native-tls = "0.2"
+quinn-proto = { version = "0.11", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+webpki-roots = "1"
 raw-window-handle = "0.6"
 
 [dependencies.windows]

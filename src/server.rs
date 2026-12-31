@@ -20,10 +20,13 @@ const MAX_CONNECTIONS: usize = 256;
 /// Quanto vídeo pode estar a caminho (em 1/90000 s). Uma falha curta da internet cabe aqui e na
 /// folga do player; passou disso, pula para o agora em vez de assistir cada vez mais atrasado.
 const MAX_LAG: u64 = 90_000 * 4;
+/// No MoQ, que quase não tem atraso, espera menos.
+const MAX_LAG_MOQ: u64 = 90_000 * 5 / 2;
 /// O mesmo limite, contado em mensagens ainda na fila deste PC: 60 quadros e 47 sons por segundo.
 const MAX_QUEUE: usize = 480;
 /// Atraso no envio a partir do qual o vídeo fica mais leve, antes de precisar pular qualquer coisa.
 const HEAVY: u64 = 90_000 / 2;
+const HEAVY_MOQ: u64 = 90_000 / 4;
 
 /// O que o ajuste à internet lembra de um segundo para o outro.
 struct Tuning {
@@ -62,9 +65,19 @@ impl Feedback {
     }
 }
 
+/// Quem recebe a fila.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Alguém neste aparelho.
+    Person,
+    /// O servidor do link (`relay.rs`).
+    Link,
+    /// O canal do MoQ (`moq.rs`).
+    Moq,
+}
+
 struct Client {
-    /// O servidor do link (`relay.rs`), e não uma pessoa.
-    relay: bool,
+    kind: Kind,
     tx: SyncSender<Message>,
     back: Arc<Feedback>,
     /// Já recebeu o primeiro quadro completo.
@@ -112,6 +125,8 @@ pub struct Hub {
     drops: AtomicU32,
     /// Quantos estão com a internet sofrendo.
     slow: AtomicUsize,
+    /// Quanto do vídeo passa na internet do pior deles, em %.
+    pace: AtomicU32,
     tuning: Mutex<Tuning>,
     pub bytes: AtomicUsize,
     /// Prévia (JPEG) para o perfil do Discord; vazia com a opção desligada.
@@ -140,6 +155,7 @@ impl Hub {
             need_key: AtomicBool::new(false),
             drops: AtomicU32::new(0),
             slow: AtomicUsize::new(0),
+            pace: AtomicU32::new(100),
             tuning: Mutex::new(Tuning { calm: 0, late: 0, acked: u64::MAX, at: Instant::now(), top: f32::MAX, good: 0.0 }),
             bytes: AtomicUsize::new(0),
             photo: Mutex::new(None),
@@ -163,6 +179,12 @@ impl Hub {
         self.slow.store(n, Relaxed);
     }
 
+    /// Alguém não acompanha pelo MoQ: `n` % do vídeo consegue chegar a ele.
+    pub fn set_pace(&self, n: u32) {
+        self.pace.fetch_min(n, Relaxed);
+        self.slow.fetch_max(1, Relaxed);
+    }
+
     /// Peso para começar: o que já se provou que passa, ou um pouco abaixo do escolhido, que sobe em segundos.
     pub fn begin(&self, target: u32) -> u32 {
         (target as f32 * 0.6).max(self.tuning.hold().good).min(target as f32) as u32
@@ -171,8 +193,17 @@ impl Hub {
     /// Chamado uma vez por segundo: o peso do vídeo (bits por segundo) que a internet aguenta agora.
     /// Baixa assim que o envio começa a atrasar, antes de travar, e volta quando tudo se acalma.
     pub fn tune(&self, now: u32, target: u32) -> u32 {
-        let relay = self.state.hold().clients.iter().find(|c| c.relay).map(|c| (c.waiting && c.started, c.lag(), c.back.acked.load(Relaxed)));
-        let (waiting, lag, acked) = relay.unwrap_or((false, 0, u64::MAX));
+        // Entre o link e o MoQ, manda o que estiver pior.
+        let (waiting, heavy, lag, acked) = {
+            let st = self.state.hold();
+            let away = st.clients.iter().filter(|c| c.kind != Kind::Person);
+            away.map(|c| {
+                let heavy = if c.kind == Kind::Moq { HEAVY_MOQ } else { HEAVY };
+                (c.waiting && c.started, c.lag() > heavy, c.lag(), c.back.acked.load(Relaxed))
+            })
+            .max_by_key(|c| (c.0, c.1, c.2))
+            .unwrap_or((false, false, 0, u64::MAX))
+        };
         let mut t = self.tuning.hold();
         // Segundos de vídeo que chegaram por segundo: menos de 1, a internet não acompanha.
         let speed = if acked == u64::MAX || t.acked == u64::MAX {
@@ -183,8 +214,9 @@ impl Hub {
         (t.acked, t.at) = (acked, Instant::now());
         let drops = self.drops.swap(0, Relaxed) as usize;
         let slow = self.slow.swap(0, Relaxed).max(drops);
+        let pace = self.pace.swap(100, Relaxed) as f32 / 100.0;
         let (rate, full) = (now as f32, target as f32);
-        let new = if waiting || lag > HEAVY {
+        let new = if waiting || heavy {
             (t.calm, t.late) = (0, t.late + 1);
             if speed > 1.1 && !waiting {
                 rate // já está recuperando
@@ -192,6 +224,8 @@ impl Hub {
                 t.good = 0.0;
                 if t.late > 1 && speed > 0.1 {
                     t.top = rate * speed.min(1.0);
+                } else if t.late == 1 {
+                    t.top = t.top.min(rate);
                 }
                 let cut = if t.late == 1 { 0.8 } else { (speed * 0.75).clamp(0.5, 0.85) };
                 rate.min((rate * cut).max(full * 0.15))
@@ -200,10 +234,11 @@ impl Hub {
             // Se é só de alguém, todos cedem um pouco, mas a imagem continua boa.
             let floor = if slow * 2 >= self.viewers().max(1) { 0.25 } else { 0.6 };
             if t.calm > 0 {
-                t.top = rate;
+                t.top = rate * pace.max(0.3);
             }
             (t.calm, t.late) = (0, 0);
-            rate.min((rate * 0.8).max(full * floor))
+            let cut = if pace < 1.0 { (pace * 0.95).clamp(0.55, 0.85) } else { 0.8 };
+            rate.min((rate * cut).max(full * floor))
         } else {
             (t.calm, t.late) = (t.calm + 1, 0);
             if t.calm > 3 && lag > 0 {
@@ -265,16 +300,16 @@ impl Hub {
                 None if !c.started || full => return true,
                 None => {}
                 Some((key, time)) => {
-                    if !c.waiting && (full || c.lag() > MAX_LAG) {
+                    if !c.waiting && (full || c.lag() > if c.kind == Kind::Moq { MAX_LAG_MOQ } else { MAX_LAG }) {
                         c.waiting = true;
                         c.asked = false;
-                        c.back.stale.store(c.relay, Relaxed);
+                        c.back.stale.store(c.kind != Kind::Person, Relaxed);
                         self.drops.fetch_add(1, Relaxed);
                     }
                     if c.waiting {
                         // Espera o que estava a caminho chegar e recomeça de um quadro completo.
                         // No link, o que está velho nem sai deste aparelho: recomeça logo.
-                        if c.queued() > 4 || !c.relay && c.lag() > 0 {
+                        if c.queued() > 4 || c.kind == Kind::Person && c.lag() > 0 {
                             c.asked = false;
                             return true;
                         }
@@ -313,10 +348,10 @@ impl Hub {
     }
 
     fn recount(&self, st: &State) {
-        let people = st.clients.iter().filter(|c| !c.relay).count();
+        let people = st.clients.iter().filter(|c| c.kind == Kind::Person).count();
         self.viewers.store(people, Relaxed);
         let m = Message::text(format!(r#"{{"t":"n","n":{people}}}"#));
-        for c in st.clients.iter().filter(|c| !c.relay) {
+        for c in st.clients.iter().filter(|c| c.kind == Kind::Person) {
             let _ = c.tx.try_send(m.clone());
         }
     }
@@ -334,16 +369,25 @@ impl Hub {
     }
 
     fn join(&self) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
-        self.enter(false)
+        self.enter(Kind::Person)
     }
 
     /// A fila do servidor do link: substitui a anterior.
     pub fn relay(&self) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
-        self.state.hold().clients.retain(|c| !c.relay);
-        self.enter(true)
+        self.only(Kind::Link)
     }
 
-    fn enter(&self, relay: bool) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
+    /// A fila do MoQ: substitui a anterior.
+    pub fn moq(&self) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
+        self.only(Kind::Moq)
+    }
+
+    fn only(&self, kind: Kind) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
+        self.state.hold().clients.retain(|c| c.kind != kind);
+        self.enter(kind)
+    }
+
+    fn enter(&self, kind: Kind) -> Option<(std::sync::mpsc::Receiver<Message>, Arc<Feedback>)> {
         if self.closed.load(Relaxed) {
             return None;
         }
@@ -359,7 +403,7 @@ impl Hub {
             stale: AtomicBool::new(false),
         });
         st.clients.push(Client {
-            relay,
+            kind,
             tx,
             back: back.clone(),
             started: false,
@@ -660,5 +704,9 @@ mod tests {
         // Acalmou: espera um pouco e volta inteiro.
         assert_eq!((0..3).fold(250, |b, _| hub.tune(b, 1000)), 250);
         assert_eq!((0..200).fold(250, |b, _| hub.tune(b, 1000)), 1000);
+        // Pelo MoQ, quem assiste diz quanto passa: baixa de uma vez só.
+        hub.set_remote(1);
+        hub.set_pace(60);
+        assert_eq!(hub.tune(1000, 1000), 570);
     }
 }
