@@ -27,7 +27,7 @@ main{position:absolute;inset:0;display:flex;flex-direction:column}
 .hero{padding:18px;min-height:210px;display:flex;flex-direction:column}
 .tags{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:auto;padding-bottom:26px}
 .tag{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 13px;border-radius:17px;font-weight:640;font-size:14px;white-space:nowrap}
-.p{width:9px;height:9px;border-radius:50%;background:#ff4a3d;flex:none}.p.c{background:#ffb43c}.p.g{background:#8d8d96}.p.s{background:#3ecf7a}
+.p{width:9px;height:9px;border-radius:50%;background:#ff4a3d;flex:none}.p.c{background:#ffb43c}.p.g{background:#8d8d96}
 .hero p{margin:7px 0 0;color:var(--soft)}
 .linha{display:flex;gap:10px;margin-top:17px}
 .bt{flex:1;min-height:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:660;font-size:16.5px;transition:transform .12s;text-align:center;padding:0 12px;white-space:nowrap}
@@ -120,7 +120,7 @@ const origem=()=>e.android>=34?`<div class="box v"><b>${T('O que mostrar','What 
 // Com a transmissão ou os clipes ligados, atualizar derrubaria tudo: o botão espera.
 const nova=()=>!e.nova?'':`<div class="box v" style="margin:0 0 12px"><b>${T('Versão nova: ','New version: ')+e.nova}</b><small class="${e.novaErro?'erro':''}">${e.live||e.clipe?T('Pare a transmissão e os clipes para atualizar','Stop the stream and the clips to update'):e.novaErro||T('O Android pede para confirmar a instalação','Android asks you to confirm the install')}</small>${e.live||e.clipe?'':`<div class="linha"><button class="bt v go" data-f="atualizar">${e.baixando>=0?T('Baixando ','Downloading ')+e.baixando+'%':T('Atualizar para ','Update to ')+e.nova}</button></div>`}</div>`;
 function vLive(){
-  const a=e.live,tags=`<div class="tags"><span class="tag v"><i class="p"></i>${T('Transmissão','Stream')}</span>${e.servidores?`<span class="tag v"><i class="p ${e.servidores==1?'s':''}"></i>${e.servidores==1?T('Servidores disponíveis','Servers available'):T('Servidores indisponíveis','Servers unavailable')}</span>`:''}${a?`<span class="tag v" id="gente"></span>`:''}</div>`;
+  const a=e.live,tags=`<div class="tags"><span class="tag v"><i class="p"></i>${T('Transmissão','Stream')}</span>${a?`<span class="tag v" id="gente"></span>`:''}</div>`;
   let h=nova()+'<div class="hero v">'+tags;
   if(!a)h+=`<h1>${T('Sua tela ao vivo, em um link curto','Your screen, live, in one short link')}</h1><p class="${e.erro?'erro':''}">${e.erro||T('Quem assiste só abre o link, no computador ou no celular.','Viewers just open the link, on a computer or phone.')}</p><div class="linha"><button class="bt v go" data-f="live">${svg('play')}${T('Transmitir','Go live')}</button></div>`;
   else h+=`<h1>${e.link&&e.fora?T('Reconectando…','Reconnecting…'):e.link?T('No ar','Live')+' · <span id="tempo"></span>':e.erro?T('Sem link','No link'):e.passo+'…'}</h1>`+(e.link&&e.fora?`<p>${T('A internet caiu. A transmissão volta sozinha, no mesmo link.','The connection dropped. The stream comes back by itself, on the same link.')}</p>`:'')+(e.link?`<div class="link v">${e.link.replace('https://','')}</div><div class="linha"><button class="bt v go" data-f="copiar">${svg('copy')}${T('Copiar','Copy')}</button><button class="bt v" data-f="mandar">${svg('send')}${T('Enviar','Share')}</button></div>`:`<p class="${e.erro?'erro':''}">${e.erro||T('Leva poucos segundos.','It takes a few seconds.')}</p>`)+`<div class="linha"><button class="bt v stop" data-f="pararLive">${svg('stop')}${T('Parar transmissão','Stop stream')}</button></div>`;
@@ -147,7 +147,7 @@ function vAj(){return `<h2 style="margin-top:8px">${T('Configurações','Setting
 <p class="pe">BlayLive ${e.versao} · Android<br>${T('Código aberto','Open source')}: github.com/Blaiddss/BlayLive</p>`}
 let mexendo=false;
 function poe(id,h){if(texto[id]!==h){texto[id]=h;const p=$(id),y=p.scrollTop;p.innerHTML=h;p.scrollTop=y}}
-function nav(){poe('nav',[['live','live',T('Transmitir','Stream'),e.live,''],['clipar','clip',T('Clipar','Clip'),e.clipe,'c'],['ajustes','aj',T('Ajustes','Settings'),false,'']].map(x=>`<button class="${x[0]==onde?'on go v':''} ${x[3]?'lig':''}" data-a="${x[0]}" aria-current="${x[0]==onde}">${svg(x[1])}${x[2]}<i class="p ${x[4]}"></i></button>`).join(''))}
+function nav(){poe('nav',[['live','live',T('Transmitir','Stream'),e.live,''],['ajustes','aj',T('Ajustes','Settings'),false,''],['clipar','clip',T('Clipar','Clip'),e.clipe,'c']].map(x=>`<button class="${x[0]==onde?'on go v':''} ${x[3]?'lig':''}" data-a="${x[0]}" aria-current="${x[0]==onde}">${svg(x[1])}${x[2]}<i class="p ${x[4]}"></i></button>`).join(''))}
 function aba(a){onde=a;for(const p of document.querySelectorAll('.pag'))p.classList.toggle('on',p.id==a);nav()}
 let dito='';
 function diz(t,c){const k=t+c;if(!t){dito='';$('msg').classList.remove('on');return}if(k!==dito){dito=k;$('msg').innerHTML=`<i class="p ${c}"></i>`;$('msg').append(t);$('msg').classList.add('on')}}

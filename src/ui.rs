@@ -24,8 +24,6 @@ const SOFT: Color32 = Color32::from_rgb(216, 216, 221);
 const LIVE: Color32 = Color32::from_rgb(255, 68, 56);
 /// A cor dos clipes, em todos os temas: não se confunde com o vermelho da transmissão.
 const CLIP: Color32 = Color32::from_rgb(255, 186, 73);
-/// Tudo certo com os servidores.
-const GOOD: Color32 = Color32::from_rgb(62, 207, 122);
 
 /// Cores do programa: quanto de vermelho, verde e azul a luz do fundo tem.
 const THEMES: [(&str, &str, [f32; 3]); 5] = [
@@ -1329,19 +1327,23 @@ impl App {
             None => "",
         };
         let clips = if self.clip.on { tr("Ligado", "On") } else { tr("Desligado", "Off") };
-        // O título de cada grupo separa o que é só da transmissão do que é só dos clipes.
+        // Transmitir é o principal. Os clipes são uma ferramenta à parte: ficam embaixo, separados.
         let items = [
             (Some((tr("TRANSMISSÃO", "STREAM"), LIVE)), Page::Source, Icon::Apps, tr("Tela e apps", "Screen and apps"), count),
             (None, Page::Quality, Icon::Gauge, tr("Qualidade", "Quality"), self.quality().height.to_string() + "p"),
-            (Some((tr("CLIPES", "CLIPS"), CLIP)), Page::Clip, Icon::Scissors, tr("Clipar", "Clip"), clips.to_string()),
             (Some((tr("GERAL", "GENERAL"), DIM)), Page::Device, Icon::Chip, tr("Desempenho", "Performance"), device.to_string()),
             (None, Page::Settings, Icon::Gear, tr("Configurações", "Settings"), tr("PT", "EN").to_string()),
+            (Some((tr("CLIPES", "CLIPS"), CLIP)), Page::Clip, Icon::Scissors, tr("Clipar", "Clip"), clips.to_string()),
         ];
         // Em uma janela baixa, tudo fica um pouco mais junto.
         let tall = ((area.height() - 600.0) / 120.0).clamp(0.0, 1.0);
         let (pitch, title) = (44.0 + 6.0 * tall, 21.0 + 7.0 * tall);
+        let card = Rect::from_min_max(pos2(x, area.max.y - 100.0), pos2(area.max.x - 12.0, area.max.y - 22.0));
         let mut end = area.min.y + 74.0;
         let tops = items.each_ref().map(|i| {
+            if i.1 == Page::Clip {
+                return card.min.y - 8.0 - pitch;
+            }
             end += if i.0.is_some() { title } else { 0.0 };
             let y = end;
             end += pitch;
@@ -1353,7 +1355,9 @@ impl App {
         p.rect_filled(sel, 15.0, black(0.22));
         glass(&p, sel, 15.0, 0.6, 0.0);
         for (i, (group, page, icon, text, info)) in items.into_iter().enumerate() {
-            if let Some((name, color)) = group {
+            // Em uma janela baixa, a bolinha dos temas chega até ali: fica só a aba.
+            let room = page != Page::Clip || tops[i] - title > end + 72.0;
+            if let Some((name, color)) = group.filter(|_| room) {
                 let y = tops[i] - title / 2.0 + 1.0;
                 p.circle_filled(pos2(x + 17.0, y), 3.0, color);
                 p.text(pos2(x + 27.0, y), Align2::LEFT_CENTER, name, bold(11.0), DIM);
@@ -1404,10 +1408,6 @@ impl App {
         p.text(pos2(area.max.x - 26.0, y), Align2::RIGHT_CENTER, shown, body(13.0), SOFT);
 
         // Cartão de baixo: começa e para a transmissão de qualquer página.
-        let card = Rect::from_min_max(
-            pos2(x, area.max.y - 100.0),
-            pos2(area.max.x - 12.0, area.max.y - 22.0),
-        );
         let live = self.live_time();
         let ready = self.source.is_some() && self.device.is_some();
         let name = if live.is_some() { tr("Parar transmissão", "Stop streaming") } else { tr("Transmitir", "Go live") };
@@ -1579,19 +1579,9 @@ impl App {
     fn hero(&mut self, ui: &mut Ui, r: Rect) {
         let pad = 24.0;
         let (p, back) = self.backdrop(ui, r, self.source.as_ref().map(|s| s.target));
-        let first = tag(&p, r.min + vec2(pad, pad + 2.0), tr("Transmissão", "Stream"), Some(LIVE), back);
+        tag(&p, r.min + vec2(pad, pad + 2.0), tr("Transmissão", "Stream"), Some(LIVE), back);
 
         let status = self.session.as_ref().map(|s| (s.status(), s.hub.viewers()));
-        // No ar, vale a conexão da própria transmissão; fora dele, a última resposta dos servidores.
-        let ok = match &status {
-            Some((st, _)) if st.down => Some(false),
-            Some((st, _)) if st.link.is_some() => Some(true),
-            _ => crate::net::online(),
-        };
-        if let Some(ok) = ok {
-            let text = if ok { tr("Servidores disponíveis", "Servers available") } else { tr("Servidores indisponíveis", "Servers unavailable") };
-            tag(&p, pos2(first.max.x + 8.0, first.min.y), text, Some(if ok { GOOD } else { LIVE }), back);
-        }
         if let Some((st, _)) = &status {
             if st.link.is_some() && self.link_since.is_none() {
                 self.link_since = Some(Instant::now());

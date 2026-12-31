@@ -242,8 +242,8 @@ native!(Java_io_github_blaiddss_blaylive_Nucleo_pedeQuadro, () -> jboolean, |env
     hub().is_some_and(|h| h.need_key.swap(false, Relaxed)) as jboolean
 });
 
-native!(Java_io_github_blaiddss_blaylive_Nucleo_travadas, () -> jint, |env| {
-    hub().map_or(0, |h| h.drops.swap(0, Relaxed) as jint)
+native!(Java_io_github_blaiddss_blaylive_Nucleo_ajuste, (agora: jint, alvo: jint) -> jint, |env| {
+    hub().map_or(agora, |h| h.tune(agora.max(0) as u32, alvo.max(0) as u32) as jint)
 });
 
 native!(Java_io_github_blaiddss_blaylive_Nucleo_enviados, () -> jlong, |env| {

@@ -180,7 +180,9 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
                         pack = Pack::default();
                         feed = hub.relay();
                     } else if t == "d" {
-                        hub.drops.fetch_add(1, Relaxed);
+                        hub.dropped();
+                    } else if let Some(n) = t.strip_prefix('l').and_then(|n| n.parse().ok()) {
+                        hub.set_slow(n);
                     }
                 }
                 Ok(Message::Close(_)) => return Ok(()),
@@ -216,6 +218,17 @@ fn pump<S: Wire>(hub: &Hub, ws: &mut WebSocket<S>) -> Result<(), Error> {
             std::thread::sleep(Duration::from_millis(25));
             continue;
         };
+        // A internet ficou muito para trás: joga fora o que ainda não saiu e segue do próximo quadro completo.
+        if back.take_stale() {
+            pack = Pack::default();
+            for m in next.take().into_iter().chain(rx.try_iter()) {
+                if m.is_text() || matches!(m.clone().into_data().first(), Some(1 | 2)) {
+                    clear &= done(ws.write(m))?;
+                } else {
+                    back.left();
+                }
+            }
+        }
         let got = match next.take() {
             Some(m) => Ok(m),
             None => rx.recv_timeout(Duration::from_millis(4)),

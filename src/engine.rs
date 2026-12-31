@@ -489,8 +489,11 @@ fn video(sh: &Shared) -> Result<(), String> {
 
     let (mut stat_t, mut stat_n) = (Instant::now(), 0u32);
     let (mut stat_bytes, mut stat_still) = (0usize, Duration::ZERO);
-    let mut bitrate = pipe.target_bitrate;
-    let mut calm = 0u32;
+    // A transmissão começa um pouco mais leve e sobe em segundos; o clipe já começa inteiro.
+    let begin = |target: u32| if sh.tape.is_some() { target } else { sh.hub.begin(target) };
+    let mut bitrate = begin(pipe.target_bitrate);
+    pipe.enc.set_bitrate(bitrate);
+    let mut thin = 1u32; // 2 = manda um quadro sim, um não, quando só comprimir não basta
     let mut checked = Instant::now();
 
     while !sh.stop.load(Relaxed) {
@@ -513,7 +516,8 @@ fn video(sh: &Shared) -> Result<(), String> {
                 match Pipeline::build(gpu, &new, sh) {
                     Ok(p) => {
                         pipe = p;
-                        bitrate = pipe.target_bitrate;
+                        bitrate = begin(pipe.target_bitrate);
+                        pipe.enc.set_bitrate(bitrate);
                         cap = None;
                         full = None;
                         has_image = false;
@@ -644,7 +648,7 @@ fn video(sh: &Shared) -> Result<(), String> {
         // 5. Espera a hora do próximo quadro e a chegada dele, já despachando o que ficar pronto.
         // Um tiquinho mais cedo a cada vez, até andar junto com a tela: o quadro sai assim que chega.
         if sent {
-            next += period - period / 64;
+            next += period * thin - period / 64;
         }
         let now = sh.clock.elapsed();
         if now > next + period {
@@ -741,6 +745,7 @@ fn video(sh: &Shared) -> Result<(), String> {
             share = Share::new();
             pipe = Pipeline::build(None, &wanted, sh)?;
             sent_header = Default::default();
+            pipe.enc.set_bitrate(bitrate);
             continue;
         }
 
@@ -757,21 +762,18 @@ fn video(sh: &Shared) -> Result<(), String> {
             if stat_n > 0 {
                 failures = 0;
             }
-            share.check(stat_bytes as f32 * 8.0 / t / bitrate as f32);
+            let real = stat_bytes as f32 * 8.0 / t;
+            share.check(real / bitrate as f32);
             (stat_n, stat_bytes, stat_still) = (0, 0, Duration::ZERO);
             stat_t = Instant::now();
-            let drops = sh.hub.drops.swap(0, Relaxed) as usize;
-            // Só baixa a qualidade de todos se pelo menos metade estiver travando.
-            let new = if drops > 0 && drops * 2 >= sh.hub.viewers() {
-                calm = 0;
-                (bitrate as f32 * 0.75).max(pipe.target_bitrate as f32 * 0.25) as u32
+            let new = sh.hub.tune(bitrate, pipe.target_bitrate);
+            // Cena que não comprime mais (muito movimento) em internet lenta: menos quadros, sem travar.
+            thin = if new < pipe.target_bitrate / 2 && real > new as f32 * 1.25 {
+                (thin + 1).min(4)
+            } else if thin > 1 && (new > pipe.target_bitrate * 3 / 4 || real * 1.6 < new as f32) {
+                thin - 1
             } else {
-                calm += 1;
-                if calm % 10 == 0 {
-                    (bitrate as f32 * 1.12).min(pipe.target_bitrate as f32) as u32
-                } else {
-                    bitrate
-                }
+                thin
             };
             if new != bitrate {
                 bitrate = new;

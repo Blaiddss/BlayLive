@@ -15,6 +15,27 @@ pub struct Release {
 /// Da mais nova para a mais antiga. O botão de atualizar existe desde a 1.1.0.
 const ALL: &[Release] = &[
     Release {
+        version: [2, 0, 1],
+        news: &[
+            (
+                "Corrigido: a transmissão congelava depois de um tempo, e a imagem e o som travavam ou pulavam.",
+                "Fixed: the stream froze after a while, and picture and sound stuttered or skipped.",
+            ),
+            (
+                "Quem assiste agora vê uns 2 segundos depois. É essa folga que segura as falhas da internet.",
+                "Viewers now see things about 2 seconds later. That margin is what absorbs internet hiccups.",
+            ),
+            (
+                "Se a sua internet não aguentar, o vídeo fica mais leve sozinho em vez de travar.",
+                "If your internet cannot keep up, the video gets lighter by itself instead of freezing.",
+            ),
+            (
+                "A aba Clipar foi para baixo, separada da transmissão, e o aviso de servidores saiu.",
+                "The Clip tab moved to the bottom, apart from the stream, and the servers badge is gone.",
+            ),
+        ],
+    },
+    Release {
         version: [2, 0, 0],
         news: &[
             (

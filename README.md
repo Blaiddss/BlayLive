@@ -6,7 +6,7 @@
 
 <p align="center">Transmita sua tela, um aplicativo ou um jogo por um link curto.<br>Quem assiste só abre o link, no PC ou no celular. E salve clipes do que acabou de acontecer.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 9 MB<br><a href="../../releases/download/android-v2.0.0/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 1 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Baixar para PC</b></a> · Windows 10 e 11 · 9 MB<br><a href="../../releases/download/android-v2.0.1/BlayLive.apk"><b>Baixar para Android</b></a> · Android 10 ou mais novo · 1 MB<br>Grátis · <a href="https://blaiddss.github.io/BlayLive/">Site</a></p>
 
 ![Tela do BlayLive](docs/tela.png)
 
@@ -109,8 +109,8 @@ Como em qualquer acesso à internet, esses serviços recebem o seu endereço IP.
 - **Qualidade:** 720p30, 1080p60, 1440p120 ou personalizada, até 4K e 120 fps.
 - **GPU ou processador,** você escolhe quem faz o trabalho.
 - **Troca no ar:** mude de janela, qualidade ou GPU/CPU sem parar. O link continua o mesmo.
-- **O link abre na hora,** e muda a cada transmissão: ao parar, o antigo deixa de funcionar. Um aviso mostra se os servidores estão disponíveis.
-- **Tempo real:** cada quadro aparece assim que chega, sem gravar nem guardar o vídeo. Se a internet de alguém falhar, ele pula para o agora em vez de ficar atrasado.
+- **O link abre na hora,** e muda a cada transmissão: ao parar, o antigo deixa de funcionar.
+- **Sem travar:** quem assiste vê tudo uns 2 segundos depois, com imagem e som sempre juntos, e essa folga cobre as falhas curtas da internet. O vídeo não é gravado.
 - **Player simples,** em português ou inglês conforme o navegador de quem assiste: volume até 300%, tela cheia e miniplayer.
 - **Leve na placa de vídeo:** só processa imagem nova. O que se repete na tela não gasta de novo.
 - **Leve:** com outra janela na frente e sem transmitir, quase não usa processador.
@@ -169,9 +169,10 @@ Para montar o APK, veja [`android/LEIA-ME.md`](android/LEIA-ME.md).
 
 ## Limites conhecidos
 
-- O servidor usa o plano grátis da Cloudflare, dividido entre todos que usam o BlayLive. Pelas regras publicadas, a conta dá umas 20 horas de transmissão com alguém assistindo por dia, somando todo mundo (menos quando há muitos espectadores), mas esse limite ainda não foi testado na prática. Se acabar, o programa mostra **Servidores indisponíveis**, e tudo volta às 21h de Brasília.
+- O servidor usa o plano grátis da Cloudflare, dividido entre todos que usam o BlayLive. Pelas regras publicadas, a conta dá umas 20 horas de transmissão com alguém assistindo por dia, somando todo mundo (menos quando há muitos espectadores), mas esse limite ainda não foi testado na prática. Se acabar, os links param, e tudo volta às 21h de Brasília.
 - Quem transmite envia o vídeo uma vez só: 1080p60 usa uns 8 Mbps de upload, não importa quantas pessoas assistam.
-- O atraso nunca é zero: a imagem precisa ser comprimida e viajar pela internet até quem assiste. Quanto mais longe e pior a conexão, maior ele fica.
+- Quem assiste vê tudo uns 2 segundos depois. Essa folga cobre as falhas curtas da internet, para a imagem e o som não travarem. Se a internet piorar, ela cresce até uns 4 segundos e depois diminui sozinha.
+- Se a internet de quem transmite não aguentar a qualidade escolhida, o vídeo fica mais leve sozinho (menos nitidez ou menos quadros por segundo) e melhora de novo quando der. Uma internet que para por vários segundos ainda causa uma pausa.
 - Com o Discord aberto **dentro do navegador**, a chamada dele vai na transmissão junto com o som do navegador.
 - Duas janelas do mesmo navegador compartilham o som.
 - Clipar e transmitir juntos comprime dois vídeos ao mesmo tempo. Em uma placa fraca, use uma qualidade menor em um deles.

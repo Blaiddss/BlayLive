@@ -6,7 +6,7 @@
 
 <p align="center">Stream your screen, an app or a game through a short link.<br>Viewers just open the link, on a computer or phone. And save clips of what just happened.</p>
 
-<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 9 MB<br><a href="../../releases/download/android-v2.0.0/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 1 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
+<p align="center"><a href="../../releases/latest/download/BlayLive.exe"><b>Download for PC</b></a> · Windows 10 and 11 · 9 MB<br><a href="../../releases/download/android-v2.0.1/BlayLive.apk"><b>Download for Android</b></a> · Android 10 or newer · 1 MB<br>Free · <a href="https://blaiddss.github.io/BlayLive/">Website</a></p>
 
 ![BlayLive window](docs/tela-en.png)
 
@@ -107,8 +107,8 @@ As with any internet access, these services receive your IP address. See the pri
 - **Quality:** 720p30, 1080p60, 1440p120 or custom, up to 4K and 120 fps.
 - **GPU or CPU,** you choose which one does the work.
 - **Change while live:** switch window, quality or GPU/CPU without stopping. The link stays the same.
-- **The link opens right away,** and changes with every stream: once you stop, the old one no longer works. A badge shows whether the servers are available.
-- **Real time:** each frame shows up as soon as it arrives, and the video is never recorded or stored. If someone's connection stutters, it jumps to the present instead of falling behind.
+- **The link opens right away,** and changes with every stream: once you stop, the old one no longer works.
+- **Smooth:** viewers see everything about 2 seconds later, with picture and sound always together, and that margin covers short internet hiccups. The video is never recorded.
 - **Simple player,** in English or Portuguese depending on the viewer's browser: volume, full screen and picture-in-picture.
 - **Easy on the graphics card:** only new images are processed. What repeats on screen costs nothing again.
 - **Light:** with another window in front and no stream running, it barely uses the CPU.
@@ -167,9 +167,10 @@ To build the APK, see [`android/LEIA-ME.md`](android/LEIA-ME.md) (in Portuguese)
 
 ## Known limits
 
-- The server uses Cloudflare's free plan, shared by everyone who uses BlayLive. By the published rules, it adds up to about 20 hours of streaming with someone watching per day, all users combined (less with many viewers), but this limit has not been tested in practice yet. If it runs out, the app shows **Servers unavailable**, and everything is back at 00:00 UTC.
+- The server uses Cloudflare's free plan, shared by everyone who uses BlayLive. By the published rules, it adds up to about 20 hours of streaming with someone watching per day, all users combined (less with many viewers), but this limit has not been tested in practice yet. If it runs out, links stop working, and everything is back at 00:00 UTC.
 - The streamer sends the video only once: 1080p60 uses about 8 Mbps of upload, no matter how many people watch.
-- The delay is never zero: the picture has to be compressed and travel over the internet. The farther away and the worse the connection, the longer it gets.
+- Viewers see everything about 2 seconds later. That margin covers short internet hiccups, so picture and sound do not stutter. If the connection gets worse, it grows up to about 4 seconds and then shrinks by itself.
+- If the streamer's internet cannot keep up with the chosen quality, the video gets lighter by itself (less sharp or fewer frames per second) and improves again when possible. An internet connection that stops for several seconds still causes a pause.
 - With Discord open **inside the browser**, its call goes into the stream along with the browser's sound.
 - Two windows of the same browser share their sound.
 - Clipping and streaming together compresses two videos at once. On a weak GPU, use a lower quality in one of them.

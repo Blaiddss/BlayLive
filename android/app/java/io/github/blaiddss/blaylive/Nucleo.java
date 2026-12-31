@@ -22,7 +22,7 @@ final class Nucleo {
     static native void som(int saida, ByteBuffer b, int em, int tam, long amostra);
     static native int assistindo();
     static native boolean pedeQuadro();
-    static native int travadas();
+    static native int ajuste(int agora, int alvo);
     static native long enviados();
     static native void fitaAbrir(int segundos, long memoria, String pasta);
     static native void fitaTempo(int segundos);

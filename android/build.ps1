@@ -1,6 +1,6 @@
 # Monta o APK do BlayLive. Uso: .\android\build.ps1 [-Emulador]
 # As ferramentas (JDK, SDK, NDK) ficam em ferramentas-android, fora do repositório.
-param([switch]$Emulador, [string]$Versao = '2.0.0', [int]$Numero = 20000)
+param([switch]$Emulador, [string]$Versao = '2.0.1', [int]$Numero = 20001)
 $raiz = Split-Path $PSScriptRoot; $f = "$raiz\ferramentas-android"; $sdk = "$f\sdk"; $bt = "$sdk\build-tools\36.1.0"; $app = "$PSScriptRoot\app"
 $w = "$f\montagem"; Remove-Item $w -Recurse -Force -ErrorAction Ignore; New-Item -ItemType Directory -Force "$w\gen", "$w\classes", "$w\apk", "$w\assets" | Out-Null
 $env:JAVA_HOME = "$f\jdk"; $env:Path = "$f\jdk\bin;$HOME\.cargo\bin;$raiz\tools\dlltool\target\release;$env:Path"; $env:CARGO_TARGET_DIR = "$f\alvo"

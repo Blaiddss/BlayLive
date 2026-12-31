@@ -76,7 +76,7 @@ public final class Servico extends Service {
     private final int[] falhas = new int[2];
     private boolean app, desligando;
     private long base, conta;
-    private int bits, calma;
+    private int bits;
     private volatile int vezLive;
     private PowerManager.WakeLock acordado;
     private ImageView botao;
@@ -89,7 +89,6 @@ public final class Servico extends Service {
         long agora = System.currentTimeMillis();
         JSONObject o = new JSONObject();
         o.put("live", live).put("clipe", clipe).put("capturando", eu != null && eu.projecao != null).put("passo", passo).put("link", link).put("fora", live && fora).put("erro", erro);
-        o.put("servidores", live && fora ? 2 : live && !link.isEmpty() ? 1 : Rede.servidores());
         o.put("recado", agora - recadoEm < 6000 ? recado : "").put("desde", desde).put("agora", agora);
         o.put("fps", Math.round(fps)).put("mbps", Math.round(mbps * 10) / 10.0).put("assistindo", live ? Nucleo.assistindo() : 0);
         o.put("tem", clipe ? Math.floor(Nucleo.fitaTem()) : 0).put("salvando", salvando).put("semVolume", clipe && Som.semVolume());
@@ -221,7 +220,7 @@ public final class Servico extends Service {
             int[] c = Blay.qualidade(q);
             usado[q] = escolha(q);
             imagem.saida(q, c[0], c[1], Blay.num("cpu", 0) == 1);
-            if (q == Nucleo.LIVE) { bits = imagem.codificador(q).alvo; calma = 0; }
+            if (q == Nucleo.LIVE) { bits = imagem.codificador(q).alvo; }
         } catch (Exception e) {
             Nucleo.anotar("saída " + q + ": " + e);
             erro = tr("Não consegui iniciar o vídeo: ", "Could not start the video: ") + e.getMessage();
@@ -314,10 +313,7 @@ public final class Servico extends Service {
             c.quadros = 0;
             fps = n / t;
             mbps = Nucleo.enviados() * 8 / 1e6f / t;
-            // Ajuste à internet, como no Windows: só baixa se pelo menos metade estiver travando.
-            int travou = Nucleo.travadas(), novo = bits;
-            if (travou > 0 && travou * 2 >= Nucleo.assistindo()) { calma = 0; novo = (int) Math.max(bits * .75, c.alvo * .25); }
-            else if (++calma % 10 == 0) novo = (int) Math.min(bits * 1.2, c.alvo);
+            int novo = Nucleo.ajuste(bits, c.alvo); // à internet, com a mesma regra do Windows (src/server.rs)
             if (novo != bits) { bits = novo; c.bits(novo); }
         }
     };

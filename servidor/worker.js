@@ -13,8 +13,13 @@ const OLD = new RegExp('^https://[a-z0-9-]{8,80}\\.trycloudflare\\.com/(' + CODE
 const DAY = 86400000;
 /** Quanto a transmissão pode ficar sem internet antes de o link acabar. */
 const AWAY = 120000;
-/** Vídeo a caminho de um espectador (1/90000 s). Passou disso, pula para o agora. */
-const MAX_LAG = 90000 * 1.5;
+/** Vídeo a caminho de um espectador (1/90000 s). Passou disso, pula para o agora. O player guarda
+ *  uma folga, então uma falha curta da internet passa sem ninguém perceber. */
+const MAX_LAG = 90000 * 4;
+/** Daqui para cima a internet dele está sofrendo: pede ao programa um vídeo um pouco mais leve. */
+const SLOW = 90000 * 1.2;
+/** Parado este tempo sem confirmar nada, a conexão morreu: fecha, e o player abre outra. */
+const DEAD = 10000;
 const HTML = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' };
 
 // Português para navegador em português; inglês para os outros.
@@ -136,18 +141,26 @@ export class Link extends DurableObject {
     const flags = d.getUint8(1), key = flags & 1, time = Number(d.getBigUint64(2));
     if (flags & 2) up.send('a' + time);
     if (!this.head.cfg) return this.ask('h');
+    const now = Date.now();
+    let slow = 0;
     for (const [ws, s] of this.state) {
       if (ws.readyState !== 1) { this.state.delete(ws); continue; }
-      if (!s.wait && s.sent - s.acked > MAX_LAG) { s.wait = true; s.asked = false; this.tell('d'); }
+      if (s.sent - s.acked > SLOW) slow++;
+      if (!s.wait && s.sent - s.acked > MAX_LAG) { s.wait = true; s.since = now; s.asked = false; this.tell('d'); }
       if (s.wait) {
-        if (s.sent > s.acked) continue;   // espera chegar o que estava a caminho
+        if (s.sent > s.acked) {   // espera chegar o que estava a caminho
+          if (now - (s.since ??= now) > DEAD) { this.state.delete(ws); try { ws.close(1013); } catch {} this.count(); }
+          continue;
+        }
         if (!key) { if (!s.asked) { s.asked = true; this.ask('k'); } continue; }
         s.wait = s.asked = false;
-        s.acked ||= time;   // quem nunca confirmar nada também conta como atrasado
+        s.since = undefined;
+        s.acked = time;   // conta a partir daqui; quem nunca confirmar nada também fica atrasado
       }
       if (flags & 2) s.sent = time;
       try { ws.send(m); } catch { this.state.delete(ws); }
     }
+    if (slow && now - (this.slowAt ?? 0) > 1000) { this.slowAt = now; this.tell('l' + slow); }
   }
 
   all(m) { for (const ws of this.viewers()) try { ws.send(m); } catch {} }

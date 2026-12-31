@@ -17,13 +17,25 @@ static PLAYER: LazyLock<String> = LazyLock::new(|| {
 const NOT_FOUND: &str = include_str!("../web/offline.html");
 const MAX_CONNECTIONS: usize = 256;
 
-/// Quanto vídeo pode estar a caminho de um espectador (em 1/90000 s). Passou disso, a internet
-/// dele não acompanha: pula para o agora em vez de assistir cada vez mais atrasado.
-const MAX_LAG: u64 = 90_000 * 6 / 10;
-/// Até o servidor do link, que pode ficar em outro país.
-const MAX_LAG_RELAY: u64 = 90_000;
-/// O mesmo limite, contado em mensagens ainda na fila deste PC.
-const MAX_QUEUE: usize = 45;
+/// Quanto vídeo pode estar a caminho (em 1/90000 s). Uma falha curta da internet cabe aqui e na
+/// folga do player; passou disso, pula para o agora em vez de assistir cada vez mais atrasado.
+const MAX_LAG: u64 = 90_000 * 4;
+/// O mesmo limite, contado em mensagens ainda na fila deste PC: 60 quadros e 47 sons por segundo.
+const MAX_QUEUE: usize = 480;
+/// Atraso no envio a partir do qual o vídeo fica mais leve, antes de precisar pular qualquer coisa.
+const HEAVY: u64 = 90_000 / 2;
+
+/// O que o ajuste à internet lembra de um segundo para o outro.
+struct Tuning {
+    calm: u32,
+    late: u32,
+    acked: u64,
+    at: Instant,
+    /// Peso em que a internet deixou de acompanhar.
+    top: f32,
+    /// Maior peso que passou sem atrasar.
+    good: f32,
+}
 
 /// O que a conexão conta de volta para quem envia.
 pub struct Feedback {
@@ -31,12 +43,18 @@ pub struct Feedback {
     /// Instante do último quadro que chegou ao espectador (`u64::MAX` = ainda não disse).
     acked: AtomicU64,
     gone: AtomicBool,
+    /// O que está na fila ficou velho: quem envia joga fora.
+    stale: AtomicBool,
 }
 
 impl Feedback {
     /// Um quadro ou som saiu da fila.
     pub fn left(&self) {
         self.queued.fetch_sub(1, Relaxed);
+    }
+
+    pub fn take_stale(&self) -> bool {
+        self.stale.swap(false, Relaxed)
     }
 
     pub fn arrived(&self, time: u64) {
@@ -56,6 +74,8 @@ struct Client {
     /// Já pediu esse quadro completo.
     asked: bool,
     sent: u64,
+    /// Primeiro quadro desde o último pulo.
+    from: u64,
 }
 
 impl Client {
@@ -67,7 +87,7 @@ impl Client {
     fn lag(&self) -> u64 {
         match self.back.acked.load(Relaxed) {
             u64::MAX => 0,
-            t => self.sent.saturating_sub(t),
+            t => self.sent.saturating_sub(t.max(self.from)),
         }
     }
 }
@@ -89,7 +109,10 @@ pub struct Hub {
     closed: AtomicBool,
     pub need_key: AtomicBool,
     /// Vezes que alguém não conseguiu acompanhar o vídeo (internet lenta).
-    pub drops: AtomicU32,
+    drops: AtomicU32,
+    /// Quantos estão com a internet sofrendo.
+    slow: AtomicUsize,
+    tuning: Mutex<Tuning>,
     pub bytes: AtomicUsize,
     /// Prévia (JPEG) para o perfil do Discord; vazia com a opção desligada.
     pub photo: Mutex<Option<Vec<u8>>>,
@@ -116,6 +139,8 @@ impl Hub {
             closed: AtomicBool::new(false),
             need_key: AtomicBool::new(false),
             drops: AtomicU32::new(0),
+            slow: AtomicUsize::new(0),
+            tuning: Mutex::new(Tuning { calm: 0, late: 0, acked: u64::MAX, at: Instant::now(), top: f32::MAX, good: 0.0 }),
             bytes: AtomicUsize::new(0),
             photo: Mutex::new(None),
             photo_new: AtomicBool::new(false),
@@ -130,6 +155,72 @@ impl Hub {
         self.remote.store(n, Relaxed);
     }
 
+    pub fn dropped(&self) {
+        self.drops.fetch_add(1, Relaxed);
+    }
+
+    pub fn set_slow(&self, n: usize) {
+        self.slow.store(n, Relaxed);
+    }
+
+    /// Peso para começar: o que já se provou que passa, ou um pouco abaixo do escolhido, que sobe em segundos.
+    pub fn begin(&self, target: u32) -> u32 {
+        (target as f32 * 0.6).max(self.tuning.hold().good).min(target as f32) as u32
+    }
+
+    /// Chamado uma vez por segundo: o peso do vídeo (bits por segundo) que a internet aguenta agora.
+    /// Baixa assim que o envio começa a atrasar, antes de travar, e volta quando tudo se acalma.
+    pub fn tune(&self, now: u32, target: u32) -> u32 {
+        let relay = self.state.hold().clients.iter().find(|c| c.relay).map(|c| (c.waiting && c.started, c.lag(), c.back.acked.load(Relaxed)));
+        let (waiting, lag, acked) = relay.unwrap_or((false, 0, u64::MAX));
+        let mut t = self.tuning.hold();
+        // Segundos de vídeo que chegaram por segundo: menos de 1, a internet não acompanha.
+        let speed = if acked == u64::MAX || t.acked == u64::MAX {
+            1.0
+        } else {
+            acked.saturating_sub(t.acked) as f32 / 90_000.0 / t.at.elapsed().as_secs_f32().max(0.1)
+        };
+        (t.acked, t.at) = (acked, Instant::now());
+        let drops = self.drops.swap(0, Relaxed) as usize;
+        let slow = self.slow.swap(0, Relaxed).max(drops);
+        let (rate, full) = (now as f32, target as f32);
+        let new = if waiting || lag > HEAVY {
+            (t.calm, t.late) = (0, t.late + 1);
+            if speed > 1.1 && !waiting {
+                rate // já está recuperando
+            } else {
+                t.good = 0.0;
+                if t.late > 1 && speed > 0.1 {
+                    t.top = rate * speed.min(1.0);
+                }
+                let cut = if t.late == 1 { 0.8 } else { (speed * 0.75).clamp(0.5, 0.85) };
+                rate.min((rate * cut).max(full * 0.15))
+            }
+        } else if slow > 0 {
+            // Se é só de alguém, todos cedem um pouco, mas a imagem continua boa.
+            let floor = if slow * 2 >= self.viewers().max(1) { 0.25 } else { 0.6 };
+            if t.calm > 0 {
+                t.top = rate;
+            }
+            (t.calm, t.late) = (0, 0);
+            rate.min((rate * 0.8).max(full * floor))
+        } else {
+            (t.calm, t.late) = (t.calm + 1, 0);
+            if t.calm > 3 && lag > 0 {
+                t.good = t.good.max(rate);
+            }
+            // Volta depressa até perto de onde travou, e dali em diante tateando.
+            if t.calm > 3 && rate * 1.1 < t.top * 0.95 {
+                rate * 1.1
+            } else if t.calm > 3 && t.calm % 6 == 0 {
+                t.top = t.top.max(rate * 1.1);
+                rate * 1.05
+            } else {
+                rate
+            }
+        };
+        new.min(full) as u32
+    }
     pub fn closed(&self) -> bool {
         self.closed.load(Relaxed)
     }
@@ -174,14 +265,16 @@ impl Hub {
                 None if !c.started || full => return true,
                 None => {}
                 Some((key, time)) => {
-                    if !c.waiting && (full || c.lag() > if c.relay { MAX_LAG_RELAY } else { MAX_LAG }) {
+                    if !c.waiting && (full || c.lag() > MAX_LAG) {
                         c.waiting = true;
                         c.asked = false;
+                        c.back.stale.store(c.relay, Relaxed);
                         self.drops.fetch_add(1, Relaxed);
                     }
                     if c.waiting {
                         // Espera o que estava a caminho chegar e recomeça de um quadro completo.
-                        if c.queued() > 4 || c.lag() > 0 {
+                        // No link, o que está velho nem sai deste aparelho: recomeça logo.
+                        if c.queued() > 4 || !c.relay && c.lag() > 0 {
                             c.asked = false;
                             return true;
                         }
@@ -194,6 +287,7 @@ impl Hub {
                         }
                         c.waiting = false;
                         c.started = true;
+                        c.from = time;
                     }
                     c.sent = time;
                 }
@@ -253,7 +347,7 @@ impl Hub {
         if self.closed.load(Relaxed) {
             return None;
         }
-        let (tx, rx) = sync_channel(400);
+        let (tx, rx) = sync_channel(700);
         let mut st = self.state.hold();
         for m in [&st.config, &st.video, &st.audio].into_iter().flatten() {
             let _ = tx.try_send(m.clone());
@@ -262,6 +356,7 @@ impl Hub {
             queued: AtomicUsize::new(0),
             acked: AtomicU64::new(u64::MAX),
             gone: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
         });
         st.clients.push(Client {
             relay,
@@ -271,6 +366,7 @@ impl Hub {
             waiting: true,
             asked: true,
             sent: 0,
+            from: 0,
         });
         self.recount(&st);
         self.need_key.store(true, Relaxed);
@@ -521,22 +617,48 @@ mod tests {
         };
         frame(0, true);
         back.acked.store(0, Relaxed);
-        // O espectador parou de confirmar: depois de 0,6 s nada mais é mandado para ele.
-        (1..200).for_each(|i| frame(i, false));
-        assert_eq!(videos(), 38);
+        // O espectador parou de confirmar: depois de 4 s nada mais é mandado para ele.
+        (1..300).for_each(|i| frame(i, false));
+        assert_eq!(videos(), 242);
         assert_eq!(hub.drops.load(Relaxed), 1);
         // Tudo chegou: pede um quadro completo, uma vez só, e recomeça por ele.
-        back.acked.store(37 * 1500, Relaxed);
+        back.acked.store(241 * 1500, Relaxed);
         hub.need_key.store(false, Relaxed);
-        frame(200, false);
+        frame(300, false);
         assert!(hub.need_key.swap(false, Relaxed));
-        frame(201, false);
+        frame(301, false);
         assert!(!hub.need_key.load(Relaxed));
         assert_eq!(videos(), 0);
-        frame(202, true);
+        frame(302, true);
         assert_eq!(videos(), 1);
         back.gone.store(true, Relaxed);
-        frame(203, false);
+        frame(303, false);
         assert_eq!(hub.viewers(), 0);
+    }
+
+    #[test]
+    fn video_fica_leve_antes_de_travar_e_volta() {
+        let hub = Hub::new("A".into(), vec![9]);
+        let (_rx, back) = hub.relay().unwrap();
+        hub.set_remote(3);
+        hub.send_video(vec![0], true, 0);
+        back.arrived(0);
+        assert_eq!(hub.tune(1000, 1000), 1000);
+        // O envio atrasou 1 s: baixa sem ter pulado nada.
+        hub.send_video(vec![0], false, 90_000);
+        assert_eq!(hub.tune(1000, 1000), 800);
+        assert_eq!((0..20).fold(800, |b, _| hub.tune(b, 1000)), 150);
+        back.arrived(90_000);
+        assert_eq!((0..40).fold(150, |b, _| hub.tune(b, 1000)), 1000);
+        // Um de três com a internet ruim: ninguém desce abaixo de 60%, e quem já está abaixo fica.
+        let one = |b| {
+            hub.set_slow(1);
+            hub.tune(b, 1000)
+        };
+        assert_eq!((0..20).fold(1000, |b, _| one(b)), 600);
+        assert_eq!(one(250), 250);
+        // Acalmou: espera um pouco e volta inteiro.
+        assert_eq!((0..3).fold(250, |b, _| hub.tune(b, 1000)), 250);
+        assert_eq!((0..200).fold(250, |b, _| hub.tune(b, 1000)), 1000);
     }
 }

@@ -19,6 +19,12 @@ Até a 1.9.2, cada computador abria um túnel grátis com endereço próprio, e 
 
 Mudou o `web/player.html` ou o formato em `src/relay.rs`? Repita os passos: o player que as pessoas abrem é o que está aqui.
 
+## Sem travar
+
+- O player toca uns 1,5 segundo atrás do que chega, com imagem e som no mesmo relógio. A folga cresce com as falhas da internet e volta a diminuir devagar.
+- Quem assiste confirma até onde recebeu, mesmo quando nada novo chega. Passou de 4 segundos de vídeo a caminho, o servidor espera chegar tudo e recomeça de um quadro completo. Dez segundos sem confirmação, fecha a conexão e o player abre outra.
+- O servidor avisa o programa (`l<quantos>`) quando a internet de alguém sofre, e o programa deixa o vídeo mais leve (`Hub::tune`, em `src/server.rs`).
+
 ## Limites do plano grátis (dezembro de 2026)
 
 Somando todos os usuários, por dia: 100 mil pedidos aos Durable Objects, em que cada 20 mensagens recebidas contam como 1. Uma transmissão com alguém assistindo gasta uns 3.500 por hora, mais uns 360 por hora para cada espectador. Sem ninguém assistindo, quase nada. A documentação não deixa claro se esse "20 por 1" também vale para o bloqueio do plano grátis; se não valer, o limite é bem menor (perto de 1 hora e meia por dia). Passou do limite, os links param até as 21h de Brasília. Confira os valores atuais no site da Cloudflare.

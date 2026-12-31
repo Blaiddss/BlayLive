@@ -1,12 +1,9 @@
-//! Acesso à internet pelo Windows: a conexão segura do link (`relay.rs`), o código de cada
-//! transmissão e o aviso de servidores disponíveis.
-use crate::guard;
+//! Acesso à internet pelo Windows: a conexão segura do link (`relay.rs`), e o código de
+//! cada transmissão.
 use crate::relay::{self, Wire};
 use std::io::{Error, ErrorKind};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub type Secure = native_tls::TlsStream<TcpStream>;
 
@@ -32,6 +29,11 @@ pub fn agent_builder(timeout: u64) -> ureq::config::ConfigBuilder<ureq::typestat
 /// Conexão segura com o servidor do link.
 pub fn connect() -> std::io::Result<Secure> {
     let mut all: Vec<_> = (relay::host(), 443).to_socket_addrs()?.collect();
+    // Só no programa de testes: passa por uma internet ruim de mentira.
+    #[cfg(debug_assertions)]
+    if let Ok(a) = std::env::var("BLAY_PONTE") {
+        all = a.to_socket_addrs()?.collect();
+    }
     // Muita rede tem IPv6 pela metade: o IPv4 vai primeiro.
     all.sort_by_key(|a| a.is_ipv6());
     let mut last = Error::from(ErrorKind::NotFound);
@@ -72,45 +74,6 @@ pub fn new_code() -> String {
         .collect()
 }
 
-/// 0 = ainda não perguntou, 1 = disponíveis, 2 = indisponíveis.
-static ONLINE: AtomicU8 = AtomicU8::new(0);
-static ASKING: AtomicBool = AtomicBool::new(false);
-static ASKED: AtomicU64 = AtomicU64::new(0);
-static BORN: LazyLock<Instant> = LazyLock::new(Instant::now);
-
-/// Os servidores do link respondem? Pergunta sozinho de vez em quando, sem travar quem chama; só é
-/// chamado com a janela à vista, então escondido na setinha ele não gasta nada.
-pub fn online() -> Option<bool> {
-    let now = ONLINE.load(Relaxed);
-    let every = if now == 1 { 120 } else { 10 };
-    let secs = BORN.elapsed().as_secs() + 1;
-    let asked = ASKED.load(Relaxed);
-    if (asked == 0 || secs >= asked + every) && !ASKING.swap(true, Relaxed) {
-        ASKED.store(secs, Relaxed);
-        if !guard::spawn("servidores", || {
-            let ok = guard::catch(ask).unwrap_or(false);
-            ONLINE.store(if ok { 1 } else { 2 }, Relaxed);
-            ASKING.store(false, Relaxed);
-        }) {
-            ASKING.store(false, Relaxed);
-        }
-    }
-    (now != 0).then_some(now == 1)
-}
-
-/// Uma falha sozinha pode ser um soluço da rede: só vale depois da segunda.
-fn ask() -> bool {
-    let one = || {
-        let agent: ureq::Agent = agent_builder(6).build().into();
-        let r = agent.get(format!("https://{}/estado", relay::host())).call();
-        r.and_then(|mut r| r.body_mut().read_to_string()).is_ok_and(|t| t == "blaylive")
-    };
-    one() || {
-        std::thread::sleep(Duration::from_millis(700));
-        one()
-    }
-}
-
 /// Até a 1.9.2 o link usava um programa à parte (cloudflared, 60 MB): apaga o que ele deixou.
 pub fn clean() {
     let Ok(dir) = std::env::var("LOCALAPPDATA") else { return };
@@ -140,6 +103,7 @@ mod tests {
     #[ignore]
     fn previa_chega_ao_link() {
         use crate::guard::Hold;
+        use std::sync::atomic::Ordering::Relaxed;
         let hub = std::sync::Arc::new(crate::server::Hub::new(new_code(), vec![0]));
         *hub.photo.hold() = Some(b"previa".to_vec());
         hub.photo_new.store(true, Relaxed);
@@ -168,7 +132,6 @@ mod tests {
     #[test]
     #[ignore]
     fn servidor_responde() {
-        assert!(ask());
         connect().unwrap();
     }
 }

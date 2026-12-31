@@ -83,32 +83,6 @@ final class Rede {
 
     private static void fio(String nome, Runnable r) { Thread t = new Thread(r, nome); t.setDaemon(true); t.start(); }
 
-    /** 0 = ainda não perguntou, 1 = disponíveis, 2 = indisponíveis. */
-    private static volatile int servidores;
-    private static volatile boolean perguntando;
-    private static volatile long perguntou;
-
-    /** Os servidores do link respondem? Pergunta de vez em quando, e só com a tela do BlayLive aberta. */
-    static int servidores() {
-        long agora = System.currentTimeMillis();
-        if (!perguntando && agora - perguntou > (servidores == 1 ? 120_000 : 10_000)) {
-            perguntando = true;
-            perguntou = agora;
-            fio("servidores", () -> {
-                // Uma falha sozinha pode ser um soluço da rede: só vale depois da segunda.
-                boolean ok = responde();
-                if (!ok) { try { Thread.sleep(700); } catch (InterruptedException e) { } ok = responde(); }
-                servidores = ok ? 1 : 2;
-                perguntando = false;
-            });
-        }
-        return servidores;
-    }
-
-    private static boolean responde() {
-        try { return pedir("https://" + site() + "/estado", "text/plain", 6).equals("blaylive"); } catch (IOException | RuntimeException e) { return false; }
-    }
-
     static String codigo() {
         String letras = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
         SecureRandom r = new SecureRandom();

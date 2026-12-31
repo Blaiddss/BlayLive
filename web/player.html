@@ -118,12 +118,14 @@ const store={get(k,d){try{return localStorage.getItem('bl_'+k)??d}catch{return d
 const opt={fit:+store.get('fit','0')};
 // Vai de 0 a 3 (300%). O reforço vale só para esta visita: ao abrir um link, ninguém leva um susto.
 let vol=Math.min(1,+store.get('vol','1')),muted=false;
-let ws,cfg=null,ended=false,live=false,tries=0,firstFail=0,bytes=0,shown=0,skipped=0,lastAck=0,got=null;
+let lastMsg=0,ws,cfg=null,ended=false,live=false,tries=0,firstFail=0,bytes=0,shown=0,skipped=0,lastAck=0,got=null;
 
 function say(title,text='',loading=false){stage.classList.toggle('covered',!!title);$('center').classList.toggle('off',!title);$('ct').textContent=title||'';$('cp').textContent=text;$('load').style.display=loading?'flex':'none'}
 function noVideo(){ended=true;say(tr('Vídeo não suportado','Video not supported'),tr('Este navegador não toca H.264. Tente o Chrome, Edge ou Safari atualizado.','This browser cannot play H.264. Try an up-to-date Chrome, Edge or Safari.'))}
 function badge(t,on){$('state').textContent=t;$('badge').classList.toggle('live',!!on)}
 function onAir(){if(live||ended)return;live=true;say('');badge(tr('Ao vivo','Live'),true);wake()}
+
+function away(){live=false;const open=ws?.readyState===1,t=open?tr('Carregando','Loading'):tr('Reconectando','Reconnecting');say(t,'',true);badge(t)}
 
 // O BlayLive manda sempre o mesmo formato (src/mp4.rs), então a posição de cada campo é fixa.
 function parse(b){
@@ -142,7 +144,7 @@ const mixer={
   ctx:null,gain:null,limit:null,src:null,ready:null,
   open(){
     if(this.ctx)return this.ready;
-    const c=this.ctx=new AudioContext({latencyHint:'interactive',sampleRate:48000});this.gain=c.createGain();this.set(true);
+    const c=this.ctx=new AudioContext({latencyHint:.06,sampleRate:48000});this.gain=c.createGain();this.set(true);
     c.addEventListener('statechange',()=>{if(c.state==='running'&&engine===buffered)buffered.apply()});
     return this.ready=(async()=>{
       const url=URL.createObjectURL(new Blob(['('+worklet+')()'],{type:'text/javascript'}));
@@ -158,79 +160,191 @@ const mixer={
     this.src=this.ctx.createMediaElementSource(v);this.src.connect(this.gain);buffered.apply()}
 };
 
-// ---------- Direto: cada quadro aparece assim que chega. Nada é guardado.
+// ---------- Relógio: diz que instante da transmissão deve estar tocando agora.
+// Imagem e som seguem o mesmo relógio, um pouco atrás do que chega. Essa folga cobre as falhas da
+// internet: cresce quando ela piora e volta a diminuir devagar, mudando a velocidade em 1 ou 2%.
+const BASE=1.5,MOST=4;
+const secs=()=>performance.now()/1000;
+const clock={
+  on:false,at:0,pos:0,rate:1,edge:null,holes:[],late:[],stalls:0,since:0,last:-99,fill:0,
+  restart(){this.on=false;this.edge=null;this.holes=[];this.late=[];this.rate=1;this.fill=0;this.since=secs()},
+  time(n=secs()){return this.on?this.pos+(n-this.at)*this.rate:this.pos},
+  set(pos,rate,on){this.at=secs();this.pos=pos;this.rate=rate;this.on=on;direct.follow()},
+  // Chegou algo do instante t (segundos).
+  arrive(t){
+    const n=secs();
+    if(this.edge!==null&&(t<this.edge-5||t>this.edge+60)){direct.clear();this.restart()} // outro relógio: recomeça
+    if(this.edge===null){this.edge=this.pos=t;this.since=n}
+    else if(t>this.edge+.4)this.holes.push([this.edge,t]); // pedaço que nunca vai chegar
+    this.edge=Math.max(this.edge,t);
+    const l=n-t,b=this.late.at(-1);
+    if(b&&n-b.n<2){b.max=Math.max(b.max,l);b.min=Math.min(b.min,l)}else this.late.push({n,max:l,min:l});
+    while(this.late.length>1&&n-this.late[0].n>120)this.late.shift()},
+  // Quanto tocar atrás de quem transmite: o pior atraso visto há pouco e uma sobra.
+  goal(){let max=-1/0,min=1/0;for(const b of this.late){max=Math.max(max,b.max);min=Math.min(min,b.min)}return Math.min(min+MOST,Math.max(min+BASE,max+.15))},
+  tick(){
+    if(this.edge===null)return;
+    const n=secs();let t=this.time(n);
+    for(;this.holes.length&&t>=this.holes[0][0]-.05;){const to=this.holes.shift()[1];if(to>t){t=to;this.set(t,1,this.on);skipped++}}
+    const left=this.edge-t;
+    if(!this.on){
+      // No começo a folga já diz quando sair; depois de uma falha, junta um pouco antes de voltar.
+      if(this.fill?left>=this.fill:n-t>=this.goal())this.set(t,1,true);
+      return}
+    if(left<.04){ // acabou o que havia: espera em vez de picotar
+      this.fill=n-this.last<30?Math.min(this.fill*1.6,1.5):.3;this.last=this.since=n;this.stalls++;this.set(t,1,false);return}
+    const behind=n-t-this.goal();
+    if(behind>5){direct.jump(this.edge-1);return}
+    const r=behind>1?1.02:behind>.15?1.01:behind<-.3?.98:behind<-.08?.99:Math.abs(behind)<.03?1:this.rate;
+    if(r!==this.rate)this.set(t,r,true)}
+};
+
+// ---------- Direto: decodifica aqui mesmo e mostra cada quadro na hora dele.
 const direct={
-  dec:null,desc:null,wait:true,soft:false,sentAt:new Map(),delay:0,
-  ctx:null,node:null,adec:null,level:0,
+  dec:null,desc:null,cfg:null,need:true,fresh:true,soft:false,busy:false,
+  coming:[],ready:[],sounds:[],first:false,moved:0,ctx:null,node:null,adec:null,shift:null,
   init(b){ // o avcC fica dentro do cabeçalho do MP4
-    const i=find(b,'avcC');this.desc=b.slice(i+4,i-4+new DataView(b.buffer,b.byteOffset).getUint32(i-4));this.open()},
+    const i=find(b,'avcC');this.fresh=true;
+    this.coming.push({desc:b.slice(i+4,i-4+new DataView(b.buffer,b.byteOffset).getUint32(i-4)),cfg});this.feed()},
   open(){
     try{this.dec?.close()}catch{}
-    this.wait=true;this.sentAt.clear();
-    const dec=this.dec=new VideoDecoder({output:f=>this.draw(f),error:e=>{if(dec===this.dec)this.fail(e)}});
-    try{dec.configure({codec:cfg.codec,description:this.desc,codedWidth:cfg.w,codedHeight:cfg.h,optimizeForLatency:true,hardwareAcceleration:this.soft?'prefer-software':'no-preference'})}
+    this.need=true;
+    const dec=this.dec=new VideoDecoder({output:f=>{if(dec!==this.dec)return f.close();this.ready.push(f);if(!this.first)this.paint()},error:e=>{if(dec===this.dec)this.fail(e)}});
+    try{dec.configure({codec:this.cfg.codec,description:this.desc,codedWidth:this.cfg.w,codedHeight:this.cfg.h,optimizeForLatency:true,hardwareAcceleration:this.soft?'prefer-software':'no-preference'})}
     catch(e){this.fail(e)}
   },
+  // O formato mudou: termina os quadros do formato antigo e abre o novo, sem buraco no meio.
+  async swap(x){
+    const same=this.dec?.state==='configured'&&this.cfg&&x.cfg.codec===this.cfg.codec&&x.cfg.w===this.cfg.w&&x.cfg.h===this.cfg.h&&x.desc.length===this.desc.length&&x.desc.every((v,i)=>v===this.desc[i]);
+    this.need=true;if(same)return;
+    if(this.dec?.state==='configured'){this.busy=true;const dec=this.dec;try{await Promise.race([dec.flush(),new Promise(r=>setTimeout(r,400))])}catch{}this.busy=false;if(dec!==this.dec)return}
+    this.desc=x.desc;this.cfg=x.cfg;this.open();this.feed()},
   fail(e){console.warn(e);
     if(borrowed)return;
     if(!this.soft){this.soft=true;this.open();send('k')}
-    else if(MS){engine=buffered;cv.hidden=true;buffered.apply();icons();try{ws.close()}catch{}}
+    else if(MS){engine=buffered;this.stop();cv.hidden=true;buffered.apply();icons();try{ws.close()}catch{}}
     else noVideo()},
-  draw(f){
-    const t=this.sentAt.get(f.timestamp);if(t){this.delay+=(performance.now()-t-this.delay)*.1;this.sentAt.delete(f.timestamp)}
-    if(cv.width!==f.displayWidth||cv.height!==f.displayHeight){cv.width=f.displayWidth;cv.height=f.displayHeight}
-    (this.g??=cv.getContext('2d',{alpha:false})).drawImage(f,0,0);f.close();shown++;if(engine===this){cv.hidden=false;if(buffered.ms)buffered.close()}onAir()},
   video(b){
     const m=parse(b);ack(m.time);
-    if(!this.dec||this.dec.state!=='configured')return;
-    // Aparelho lento: pula para o próximo quadro completo em vez de ir ficando para trás.
-    if(!this.wait&&this.dec.decodeQueueSize>12){this.wait=true;skipped++;send('k')}
-    if(this.wait&&!m.key)return;
-    this.wait=false;
-    const ts=Math.round(m.time*100/9);if(this.sentAt.size>60)this.sentAt.clear();this.sentAt.set(ts,performance.now());
-    this.dec.decode(new EncodedVideoChunk({type:m.key?'key':'delta',timestamp:ts,data:m.parts[0]}))},
+    if(this.fresh&&!m.key)return;
+    this.fresh=false;const t=m.time/9e4;clock.arrive(t);
+    this.coming.push({t,key:m.key,data:m.parts[0]});this.tick()},
   sound(b){
+    const m=parse(b),t=m.time/48e3;clock.arrive(t+(m.parts.length-1)*1024/48e3);
+    m.parts.forEach((p,i)=>this.sounds.push({at:m.time+i*1024,data:p}));this.tick()},
+  // Entrega ao decodificador só o que vai tocar logo: ele guarda poucos quadros prontos.
+  feed(){
+    const t=clock.time()-this.lag(),q=this.coming;
+    while(q.length&&!this.busy){
+      const x=q[0];
+      if(x.desc){q.shift();this.swap(x);continue}
+      if(this.dec?.state!=='configured')return;
+      // Aparelho lento: segue do quadro completo mais novo que já deveria estar na tela.
+      if(x.t<t-.4){let k=-1;for(let i=1;i<q.length&&!q[i].desc&&q[i].t<=t;i++)if(q[i].key)k=i;if(k>0){q.splice(0,k);this.need=true;skipped++;continue}}
+      if(this.need&&!x.key){q.shift();continue}
+      if(this.first&&(x.t>t+.25||this.ready.length>4)||this.dec.decodeQueueSize>3)return;
+      // O primeiro quadro aparece já. Alguns aparelhos só soltam o primeiro depois de receber mais.
+      if(!this.first){if(!this.moved)this.began=secs();else if(this.moved>(secs()-this.began)/.1)return}
+      this.need=false;this.moved++;q.shift();
+      this.dec.decode(new EncodedVideoChunk({type:x.key?'key':'delta',timestamp:Math.round(x.t*1e6),data:x.data}))}},
+  listen(){
+    const t=clock.time()*48e3,q=this.sounds;
+    while(q.length&&q[0].at<t-2048)q.shift();
     if(!this.node||this.ctx.state!=='running')return;
-    if(!this.adec||this.adec.state==='closed'){
-      this.adec=new AudioDecoder({error:e=>console.warn(e),output:a=>{
-        const n=a.numberOfFrames,l=new Float32Array(n),r=new Float32Array(n);
-        a.copyTo(l,{planeIndex:0,format:'f32-planar'});a.copyTo(r,{planeIndex:1,format:'f32-planar'});a.close();
-        this.node.port.postMessage([l,r],[l.buffer,r.buffer])}});
-      this.adec.configure(AAC)}
-    const m=parse(b);m.parts.forEach((p,i)=>this.adec.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round((m.time+i*1024)/.048),data:p})))},
+    while(q.length&&q[0].at<t+38400){
+      // O navegador conta o tempo pelo primeiro pedaço e ignora os buracos: depois de um, abre outro.
+      if(this.adec?.state!=='configured'||q[0].at!==this.soundAt){
+        const old=this.adec;if(old?.state==='configured')old.flush().then(()=>old.close()).catch(()=>{});
+        this.adec=new AudioDecoder({error:e=>console.warn(e),output:a=>{
+          const n=a.numberOfFrames,l=new Float32Array(n),r=new Float32Array(n);
+          a.copyTo(l,{planeIndex:0,format:'f32-planar'});a.copyTo(r,{planeIndex:1,format:'f32-planar'});
+          this.node.port.postMessage([Math.round(a.timestamp*.048),l,r],[l.buffer,r.buffer]);a.close()}});
+        this.adec.configure(AAC)}
+      const x=q.shift();this.soundAt=x.at+1024;this.adec.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(x.at/.048),data:x.data}))}},
+  // O som sai da caixa um pouco depois de tocado (Bluetooth, muito depois): a imagem espera junto.
+  lag(){const c=this.ctx;return c?.state==='running'?Math.min(.4,(c.outputLatency||0)+(c.baseLatency||0)):0},
+  paint(){
+    const q=this.ready;if(!q.length)return;
+    const t=clock.time()-this.lag();
+    if(this.first&&q[0].timestamp/1e6>t)return;
+    while(q.length>1&&q[1].timestamp/1e6<=t-.02)q.shift().close();
+    const f=q.shift();
+    if(cv.width!==f.displayWidth||cv.height!==f.displayHeight){cv.width=f.displayWidth;cv.height=f.displayHeight}
+    (this.g??=cv.getContext('2d',{alpha:false})).drawImage(f,0,0);f.close();shown++;this.first=true;
+    if(engine===this){cv.hidden=false;if(buffered.ms)buffered.close()}},
+  tick(){
+    if(ended||engine!==this&&!twin)return;
+    clock.tick();this.feed();this.listen();
+    if(document.hidden)this.paint();
+    if(secs()-(this.told??0)>.4)this.follow();
+    if(engine!==this)return;
+    if(this.first&&clock.on)onAir();
+    // Só avisa quando a parada é de verdade.
+    else if(live&&!clock.on&&secs()-clock.since>(ws?.readyState===1?2.5:.8))away()},
+  // Conta ao som onde o relógio está. O relógio da placa de som e o da página andam um pouco diferentes.
+  follow(){
+    const c=this.ctx;if(!this.node||c.state!=='running')return;
+    const n=secs(),k=c.currentTime-n;this.told=n;
+    this.shift=this.shift===null||Math.abs(k-this.shift)>.06?k:this.shift+(k-this.shift)*.1;
+    this.node.port.postMessage({t:clock.at+this.shift,p:clock.pos*48e3,rate:clock.rate,on:clock.on})},
+  // Atraso grande demais: volta para perto do agora, em um quadro completo.
+  jump(to){
+    const q=this.coming;let k=-1;for(let i=0;i<q.length;i++)if(q[i].key&&(k<0||q[i].t<=to))k=i;
+    if(k<0||q[k].t<=clock.time())return;
+    const keep=q.slice(0,k).filter(x=>x.desc).slice(-1);
+    this.coming=[...keep,...q.slice(k)];this.need=true;this.empty();skipped++;clock.set(q[k].t,1,true)},
+  empty(){for(const f of this.ready.splice(0))f.close()},
+  clear(){this.coming=this.coming.filter(x=>x.desc).slice(-1);this.sounds=[];this.empty();this.need=true;this.first=false;this.moved=0},
   async start(){
     if(this.ctx)return;
-    const ready=mixer.open(),c=this.ctx=mixer.ctx;
-    c.onstatechange=()=>engine===this&&unmute.classList.toggle('on',c.state!=='running'&&!muted);
-    this.apply();await ready;
+    const opened=mixer.open(),c=this.ctx=mixer.ctx;
+    c.onstatechange=()=>{this.shift=null;if(engine===this)unmute.classList.toggle('on',c.state!=='running'&&!muted)};
+    this.apply();await opened;
     this.node=new AudioWorkletNode(c,'som',{numberOfInputs:0,outputChannelCount:[2]});
-    this.node.port.onmessage=e=>[this.level,this.goal]=e.data;this.node.connect(mixer.gain);
+    // O som avisa a cada 20 ms: com a página escondida, é ele que mantém tudo andando.
+    this.node.port.onmessage=()=>this.tick();this.node.connect(mixer.gain);
     c.resume().catch(()=>{});setTimeout(()=>c.onstatechange(),300)},
   apply(){if(this.ctx)mixer.set();if(!muted&&live)this.ctx?.resume().catch(()=>{})},
-  reset(){try{this.dec?.close()}catch{}this.dec=null;this.wait=true},
-  stats(){return`${tr('Atraso      ','Delay       ')}${this.delay.toFixed(0)} ms ${tr('para abrir o quadro','to decode a frame')}
-${tr('Som         ','Sound       ')}${(this.level/48).toFixed(0)} ms ${tr('de folga','buffered')}`}
+  reset(){this.fresh=true}, // a conexão caiu: o que já chegou continua tocando
+  stop(){try{this.dec?.close()}catch{}this.dec=this.cfg=null;this.coming=[];this.clear();this.fresh=true;clock.restart()},
+  stats(){return`${tr('Folga       ','Buffer      ')}${clock.edge===null?0:Math.max(0,(clock.edge-clock.time())*1000).toFixed(0)} ms ×${clock.rate}
+${tr('Paradas     ','Stalls      ')}${clock.stalls}`}
 };
-// Toca o som com a menor folga que não picota: cresce se a rede falhar e volta a diminuir depois.
+const paintLoop=()=>{requestAnimationFrame(paintLoop);if(engine===direct||twin){direct.tick();direct.paint()}};
+requestAnimationFrame(paintLoop);
+
+// Toca cada amostra no instante que o relógio manda. Se falta som, abaixa e sobe aos poucos, sem estalo.
 function worklet(){
-  const N=65536,MIN=1920;
+  const N=131072;
   registerProcessor('som',class extends AudioWorkletProcessor{
-    constructor(){super();this.b=[new Float32Array(N),new Float32Array(N)];this.w=0;this.r=0;this.on=false;this.goal=2400;this.calm=0;this.low=N;
-      this.port.onmessage=e=>{const[l,r]=e.data;for(let i=0;i<l.length;i++){const k=(this.w+i)%N;this.b[0][k]=l[i];this.b[1][k]=r[i]}this.w+=l.length}}
+    constructor(){super();this.b=[new Float32Array(N),new Float32Array(N)];this.w=0;this.r=0;this.g=0;this.old=[0,0];this.c=null;this.n=0;
+      this.port.onmessage=({data:d})=>{
+        if(!Array.isArray(d)){this.c=d;return}
+        const[at,l,r]=d;
+        if(Math.abs(at-this.w)>N/2)this.w=at; // começo, ou outro pedaço da transmissão
+        for(let i=this.w;i<at;i++)this.b[0][i%N]=this.b[1][i%N]=0;
+        for(let i=0;i<l.length;i++){const k=(at+i)%N;this.b[0][k]=l[i];this.b[1][k]=r[i]}
+        this.w=Math.max(this.w,at+l.length)}}
     process(_,[out]){
-      const n=out[0].length;let have=this.w-this.r;
-      if(have>this.goal+7200){this.r=this.w-this.goal;have=this.goal}
-      if(!this.on){if(have<this.goal)return true;this.on=true;this.low=N}
-      this.low=Math.min(this.low,have);
-      if(have<n+2){this.on=false;this.goal=Math.min(this.goal+960,9600);this.calm=0;return true}
-      const step=this.fast?1.006:1,cut=this.cut|0;this.cut=0; // o corte emenda as duas partes aos poucos
-      for(let i=0;i<n;i++){const p=Math.floor(this.r),f=this.r-p,a=p%N,b=(p+1)%N;
-        for(let c=0;c<out.length;c++){const x=this.b[c&1],y=x[a]+(x[b]-x[a])*f;out[c][i]=cut?y+(x[(a+cut)%N]-y)*(i+1)/n:y}this.r+=step}
-      this.r+=cut;
-      if((this.calm+=n)%24000<n){ // a cada meio segundo olha a menor sobra
-        this.fast=this.low>this.goal*.6;if(this.low>this.goal+960)this.cut=this.low-this.goal; // sobrou o tempo todo: é só atraso
-        this.port.postMessage([this.low,this.goal]);this.low=N;
-        if(this.calm>240000){this.calm=0;this.goal=Math.max(MIN,this.goal-480)}}
+      const n=out[0].length,c=this.c;
+      if(this.n++%8===0)this.port.postMessage(0);
+      if(!c)return true;
+      let step=1;
+      if(c.on){
+        const err=c.p+(currentTime-c.t)*c.rate*48000-this.r;
+        if(Math.abs(err)>2400){this.r+=err;this.g=0}else step=c.rate+Math.max(-.004,Math.min(.004,err/24000))}
+      for(let i=0;i<n;i++){
+        const p=Math.floor(this.r),f=this.r-p,have=this.w-p,ok=c.on&&have>300&&have<N-8&&p>0;
+        this.g=Math.max(0,Math.min(1,this.g+(ok?1:-1)/256));
+        const live=have>3&&have<N-8&&p>0;
+        for(let k=0;k<out.length;k++){
+          let y=0;
+          if(live){const x=this.b[k&1],a=x[(p-1)%N],b=x[p%N],d=x[(p+1)%N],e=x[(p+2)%N];
+            y=b+.5*f*(d-a+f*(2*a-5*b+4*d-e+f*(3*(b-d)+e-a)))}
+          else this.g=0;
+          y=y*this.g+this.old[k&1]*(1-this.g);if(this.g<1)this.old[k&1]*=.985;else this.old[k&1]=y;
+          out[k][i]=y}
+        if(c.on||this.g>0)this.r+=step}
       return true}
   });
   // Limite: olha 2,7 ms à frente e abaixa só os picos que passariam do máximo, sem estalar.
@@ -250,9 +364,9 @@ function worklet(){
   })
 }
 
-// ---------- Reserva: navegadores sem WebCodecs usam o player comum, com a menor folga possível.
+// ---------- Reserva: navegadores sem WebCodecs usam o player comum, com a mesma ideia de folga.
 const MS=window.MediaSource||window.ManagedMediaSource;
-let GAP=.25;
+const GAP0=.8;let GAP=GAP0; // cresce a cada falha e volta devagar
 const buffered={
   ms:null,sb:{},q:{v:[],a:[]},url:null,next:null,first:null,started:false,
   init(b){
@@ -281,16 +395,21 @@ const buffered={
   edge(){try{const e=b=>b.buffered.length?b.buffered.end(b.buffered.length-1):0;return Math.min(e(this.sb.v),e(this.sb.a))}catch{return 0}},
   begin(){
     const a=this.sb.v,b=this.sb.a;if(this.started||!a?.buffered.length||!b?.buffered.length)return;
-    const s=Math.max(a.buffered.start(0),b.buffered.start(0));if(this.edge()<=s)return;
+    const s=Math.max(a.buffered.start(0),b.buffered.start(0));if(this.edge()-s<GAP*.7)return;
     this.started=true;v.currentTime=Math.max(s,this.edge()-GAP);this.play();onAir();this.ready?.()},
   play(){v.play()?.catch(e=>{if(e.name!=='NotAllowedError')return;v.muted=true;$('unmute').classList.add('on');v.play().catch(()=>{})})},
   tick(){
     if(!this.started||ended)return;
     const e=this.edge(),t=v.currentTime,lag=e-t,b=v.buffered;
     if(v.paused&&!document.hidden)this.play();
+    if(v.readyState<3){if(!this.dry){this.dry=true;GAP=Math.min(GAP+.4,3)}}else this.dry=false;
+    if((this.n10=(this.n10||0)+1)%200===0)GAP=Math.max(GAP0,GAP-.1);
     if(v.readyState<3)for(let i=0;i<b.length;i++)if(b.start(i)>t+.01&&b.end(i)-b.start(i)>.1){v.currentTime=b.start(i)+.02;skipped++;break}
-    if(lag>GAP+.7){v.currentTime=e-GAP;skipped++}
-    v.playbackRate=lag>GAP+.12?1.1:lag<GAP*.3?.96:1;this.trim(3)},
+    // Há vídeo guardado e mesmo assim parou (acontece ao trocar a qualidade): um empurrão faz voltar.
+    const n=secs();if(t!==this.was||v.paused){this.was=t;this.wasAt=n}
+    else if(n-this.wasAt>.5&&lag>.5){v.currentTime=Math.max(t+.1,e-GAP);this.wasAt=n;skipped++}
+    if(lag>GAP+5){v.currentTime=e-GAP;skipped++}
+    v.playbackRate=lag>GAP+1?1.06:lag>GAP+.2?1.03:lag<GAP*.5?.97:1;this.trim(3)},
   start(){},
   apply(){
     const x=heard();if(x>1)mixer.tap();
@@ -302,7 +421,7 @@ const buffered={
 };
 const keepUp=()=>{if(engine===buffered)buffered.tick()};
 // Em segundo plano o relógio da página quase para; o do vídeo continua.
-setInterval(keepUp,100);v.addEventListener('timeupdate',()=>{if(document.hidden)keepUp()});
+setInterval(()=>{keepUp();if(engine===direct)direct.tick()},100);v.addEventListener('timeupdate',()=>{if(document.hidden)keepUp()});
 
 // ---------- Telinha (miniplayer) e tela cheia do iPhone
 // Com outro aplicativo na frente, o celular põe a página para dormir: o som do modo direto para e o
@@ -311,20 +430,20 @@ setInterval(keepUp,100);v.addEventListener('timeupdate',()=>{if(document.hidden)
 let borrowed=false,twin=false;
 const last={v:null,a:null}; // só os cabeçalhos, para abrir o outro modo no meio da transmissão
 // O programa atende um pedido de quadro completo por segundo: se este cair no vazio, pede de novo.
-function askKey(){send('k');setTimeout(()=>{if(engine===direct?direct.wait:!buffered.started)send('k')},1100)}
+function askKey(){send('k');setTimeout(()=>{if(engine===direct?direct.fresh:!buffered.started)send('k')},1100)}
 async function toVideo(){
   if(engine!==direct)return;
   if(!MS||!last.v||!last.a)return asVideo();
-  borrowed=twin=true;GAP=.5;engine=buffered; // até o vídeo abrir, os dois recebem: a imagem não some
+  borrowed=twin=true;engine=buffered; // até o vídeo abrir, os dois recebem: a imagem não some
   const ready=new Promise((ok,no)=>{buffered.ready=ok;setTimeout(no,4500,new Error('telinha'))});
   buffered.close();buffered.first=last.a;buffered.init(last.v);buffered.apply();icons();
   v.play()?.catch(()=>{});askKey();
   try{await ready}catch(e){toDirect();throw e}
-  twin=false;cv.hidden=true;direct.reset();if(!mixer.src)direct.ctx?.suspend().catch(()=>{});
+  twin=false;cv.hidden=true;direct.stop();if(!mixer.src)direct.ctx?.suspend().catch(()=>{});
 }
 function toDirect(){
   if(!borrowed||ended)return;
-  borrowed=twin=false;GAP=.25;engine=direct;v.pause();
+  borrowed=twin=false;engine=direct;v.pause();direct.stop();
   if(last.v&&cfg){direct.init(last.v);askKey()}
   direct.start();direct.apply();direct.ctx?.resume().catch(()=>{});icons()
 }
@@ -336,6 +455,8 @@ const find=(b,s)=>{for(let i=4;i<b.length-4;i++)if(b[i]===s.charCodeAt(0)&&b[i+1
 const send=t=>{if(ws?.readyState===1)ws.send(t)};
 // Conta ao BlayLive até onde o vídeo chegou: se a internet ficar para trás, ele pula para o agora.
 function ack(t){got=t;tell()}
+// Também pelo relógio (embaixo): o último aviso precisa chegar mesmo que nada mais chegue aqui. Sem ele,
+// o servidor espera por este aviso, esta página espera pelo servidor, e a transmissão congela.
 function tell(){const n=performance.now();if(got!==null&&n-lastAck>500){lastAck=n;send('a'+got);got=null}}
 async function choose(){
   const forced=new URLSearchParams(location.search).get('modo');
@@ -358,6 +479,7 @@ function connect(){
   ws.binaryType='arraybuffer';got=null;engine.reset();
   ws.onmessage=e=>{
     if(me!==ws)return;
+    lastMsg=performance.now();
     if(typeof e.data==='string'){const m=JSON.parse(e.data);
       if(m.t==='cfg'){tries=0;firstFail=0;cfg=m;$('q').textContent=m.h+'p · '+m.fps+' fps'}
       else if(m.t==='n'){const p=$('people');p.hidden=false;p.textContent=m.n+tr(' assistindo',' watching')}
@@ -372,9 +494,10 @@ function connect(){
   };
   ws.onclose=()=>{
     if(ended||me!==ws)return;
-    live=false;firstFail=firstFail||Date.now();
+    firstFail=firstFail||Date.now();
     if(Date.now()-firstFail>45000){ended=true;say(tr('Transmissão fora do ar','Stream offline'),tr('Quem transmite pode ter perdido a internet ou encerrado. Peça um link novo.','The streamer may have lost their connection or stopped. Ask for a new link.'));badge(tr('Fora do ar','Offline'));return}
-    say(tr('Reconectando','Reconnecting'),'',true);badge(tr('Reconectando','Reconnecting'));
+    // O direto ainda tem imagem guardada: ele mesmo avisa se ela acabar.
+    if(engine!==direct||!clock.on)away();
     setTimeout(connect,Math.min(4000,300*2**tries++));
   };
 }
@@ -393,8 +516,11 @@ async function keepAwake(){
   asking=false;if(!wanted())keepAwake()}
 document.addEventListener('visibilitychange',keepAwake);
 
+setInterval(tell,500);
 setInterval(()=>{
   keepAwake();
+  // A conexão morreu sem avisar (troca de wi-fi, celular que dormiu): abre outra.
+  if(cfg&&!ended&&ws?.readyState===1&&performance.now()-lastMsg>5000){const old=ws;ws=null;try{old.close()}catch{}lastMsg=performance.now();connect()}
   const extra=engine.stats();
   if($('stats').classList.contains('on'))$('stats').textContent=
 `${tr('Imagem      ','Picture     ')}${cfg?.w??0}×${cfg?.h??0}
